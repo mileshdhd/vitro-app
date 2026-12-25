@@ -1,0 +1,50 @@
+# A push to main publishes a version. Nothing is built here: people get the very archive that was built
+# and checked on the branch next, and only if that was done with the same commit and every check is good.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Publish the checked archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          archive="Vitro-$version-Windows-x64.zip"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "Version $version is out already."
+            exit 0
+          fi
+          git fetch -q --depth 1 origin ci-build-next:refs/checked/program ci-tests-next:refs/checked/tests
+          for part in program tests; do
+            made=$(git log -1 --format=%s "refs/checked/$part")
+            echo "$part: $made"
+            [ "${made##* }" = "$GITHUB_SHA" ] || { echo "::error::The branch next was not checked with this commit."; exit 1; }
+          done
+          if git show refs/checked/tests:tests/summary.txt | grep "FAILED"; then
+            echo "::error::A test failed."
+            exit 1
+          fi
+          # The build leaves the archive out when Defender or another check of the program found something.
+          git show "refs/checked/program:programs/$archive" > "$archive"
+          git show refs/checked/program:sha256.txt | grep -F " *$archive" | sha256sum -c
+          whole=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          exe=$(unzip -p "$archive" Vitro.exe | sha256sum | cut -d ' ' -f 1)
+          sed "s/ARCHIVE_SHA/$whole/; s/EXE_SHA/$exe/" .github/release.md > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" "$archive" --target "$GITHUB_SHA" --title "Vitro $version" --notes-file "$RUNNER_TEMP/notes.md"

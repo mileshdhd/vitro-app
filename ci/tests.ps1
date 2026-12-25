@@ -46,7 +46,8 @@ function Run([object] $program, [string[]] $arguments, [string] $log, [int] $sec
     Get-Content "$file.err" -ErrorAction SilentlyContinue | Add-Content $file -Encoding utf8
     Remove-Item "$file.err" -Force -ErrorAction SilentlyContinue
     $result = Select-String -Path $file -Pattern '^test result: .*' | ForEach-Object { $_.Matches[0].Value } | Select-Object -Last 1
-    $failed = Select-String -Path $file -Pattern '^test \S+ .*FAILED|panicked at .*' -CaseSensitive | ForEach-Object { '      ' + $_.Line } | Select-Object -First 12
+    $failed = Select-String -Path $file -Pattern '^test \S+ .*FAILED|panicked at .*|^attempt \d+: ' -CaseSensitive |
+        ForEach-Object { '      ' + $_.Line.Substring(0, [Math]::Min(400, $_.Line.Length)) } | Select-Object -First 12
     $text = if (-not $ended) { "stopped after $seconds s" } elseif ($result) { $result } else { "ended with $($p.ExitCode)" }
     @($text) + @($failed) -join "`n"
 }

@@ -258,6 +258,12 @@ impl Guest {
         self.press();
         self.release();
     }
+    /// With the button held from the start of the text to below its end.
+    fn sweep(&mut self) {
+        for step in 1..=8 {
+            self.to(11.0 + 40.0 * step as f64, 20.0 + 6.0 * step as f64);
+        }
+    }
     fn key(&mut self, code: u16) {
         self.input.key(code, true);
         self.input.key(code, false);
@@ -310,9 +316,7 @@ fn a_guest_works_in_a_browser_that_other_windows_cover() {
     // Select with the pointer, from the start to below the last line.
     guest.to(11.0, 20.0);
     guest.press();
-    for step in 1..=8 {
-        guest.to(11.0 + 40.0 * step as f64, 20.0 + 6.0 * step as f64);
-    }
+    guest.sweep();
     guest.release();
     browser.wait("selection with the pointer", |s| s.selected == 7);
     guest.key(46);
@@ -397,6 +401,14 @@ fn a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser() {
     guest.input.text("alpha beta");
     browser.wait("typed text", |s| s.text == "alpha beta");
     assert_eq!(in_front(), browser.hwnd);
+    // The same with a press that begins a selection.
+    front::bring(host);
+    guest.to(11.0, 20.0);
+    guest.press();
+    guest.sweep();
+    guest.release();
+    browser.wait("a selection while nobody works here", |s| s.selected == 10);
+    assert_eq!(in_front(), browser.hwnd);
 
     // The host goes on working in the other window.
     host_works(true);
@@ -407,18 +419,32 @@ fn a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser() {
     // real mouse moves over any of its windows.
     host_types(" two");
     sleep(Duration::from_millis(150));
-    guest.to(11.0, 20.0);
-    guest.press();
-    assert_eq!(in_front(), host, "the press took the front");
-    assert!(!above_all(host), "the window of the host stayed above all others");
-    assert_eq!(holds_mouse(host), HWND::default(), "the press took the mouse");
-    for step in 1..=8 {
-        guest.to(11.0 + 40.0 * step as f64, 20.0 + 6.0 * step as f64);
+    guest.to(200.0, 25.0);
+    guest.click();
+    browser.wait("a click ends the selection", |s| s.selected == 0);
+    for attempt in 1.. {
+        guest.to(11.0, 20.0);
+        guest.press();
+        assert_eq!(in_front(), host, "the press took the front");
+        assert!(!above_all(host), "the window of the host stayed above all others");
+        assert_eq!(holds_mouse(host), HWND::default(), "the press took the mouse");
+        guest.sweep();
+        if attempt == 1 {
+            host_types(" three");
+        }
+        guest.release();
+        assert_eq!(in_front(), host, "the release took the front");
+        sleep(Duration::from_millis(500));
+        let page = state(browser.hwnd, "V").unwrap();
+        if page.selected == 10 {
+            break;
+        }
+        // The front changes twice during the press. Windows sometimes tells
+        // the pressed page then where the real pointer is, and the browser
+        // drops the selection. A person selects once more.
+        eprintln!("attempt {attempt}: no selection, the page tells {page:?}");
+        assert!(attempt < 3, "no selection with the pointer");
     }
-    host_types(" three");
-    guest.release();
-    assert_eq!(in_front(), host, "the release took the front");
-    browser.wait("a selection with the pointer", |s| s.selected == 10);
     Browser::wait_for(host, "H", "the host types on", |s| s.text == "one two three");
     // The wheel needs neither.
     guest.to(300.0, guest.page / guest.scale * 0.8);

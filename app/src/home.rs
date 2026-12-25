@@ -258,8 +258,12 @@ impl App {
                 t("Vitro VPN · сеть Windows", "Vitro VPN · Windows network")
             };
             if glass_button(ui, l, Some(icon::PLUGS_CONNECTED), title, Tone::Normal).clicked() {
-                if let Err(err) = crate::vpn_window::launch(self.s.lang) {
-                    self.say(NoticeKind::Warn, err);
+                match crate::vpn_window::launch(self.s.lang) {
+                    Ok(()) => crate::log("the window of Vitro VPN was started".into()),
+                    Err(err) => {
+                        crate::log(format!("Vitro VPN: {err}"));
+                        self.say(NoticeKind::Warn, err);
+                    }
                 }
             }
             if !open {

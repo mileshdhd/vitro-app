@@ -109,12 +109,17 @@ Say $cloud
 if ($cloud -notmatch 'successfully established') { $missing.Add('cloud') }
 # The test file again, now for the real-time protection: it has to disappear or to be refused.
 New-Item -ItemType Directory -Force 'C:\Vitro-check' | Out-Null
-$test = 'C:\Vitro-check\eicar.com'
-try { [IO.File]::WriteAllText($test, 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*') } catch {}
-Start-Sleep 5
-$caught = try { [IO.File]::ReadAllText($test).Length -eq 0 } catch { $true }
-Say "test file under the real-time protection: $(if ($caught) { 'taken away' } else { 'not noticed' })"
-if (-not $caught) { $missing.Add('alarm for the test file'); Remove-Item $test -Force -ErrorAction SilentlyContinue }
+# Defender can need a moment after it was switched on: write the file again until it is noticed.
+$caught = $false
+for ($i = 1; $i -le 12 -and -not $caught; $i++) {
+    $test = "C:\Vitro-check\eicar-$i.com"
+    try { [IO.File]::WriteAllText($test, 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*') } catch {}
+    Start-Sleep 5
+    $caught = try { [IO.File]::ReadAllText($test).Length -eq 0 } catch { $true }
+    if (-not $caught) { Remove-Item $test -Force -ErrorAction SilentlyContinue }
+}
+Say "test file under the real-time protection: $(if ($caught) { "taken away (file $($i - 1))" } else { 'not noticed' })"
+if (-not $caught) { $missing.Add('alarm for the test file') }
 
 function Look([string] $exe) {
     if (-not (Test-Path $exe)) { return 'gone' }

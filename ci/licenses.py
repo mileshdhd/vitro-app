@@ -14,7 +14,7 @@ import sys
 
 TARGET = "x86_64-pc-windows-msvc"
 NAMES = re.compile(r"^(licen[cs]e|copying|copyright|notice|unlicense|ofl)", re.I)
-# Folders of a library that hold parts with a licence of their own, such as fonts.
+# Folders of a library that hold parts with a licence of their own. Beside fonts every text is one.
 DEEPER = ("", "fonts", "assets", "LICENSES", "licenses", "license")
 
 meta = json.loads(subprocess.run(
@@ -40,7 +40,7 @@ texts, bare = collections.defaultdict(list), []
 for package in sorted((packages[i] for i in seen - ours), key=lambda p: (p["name"], p["version"])):
     name = f"{package['name']} {package['version']}"
     home = pathlib.Path(package["manifest_path"]).parent
-    files = {f for d in DEEPER for f in (home / d).glob("*") if f.is_file() and NAMES.match(f.name)}
+    files = {f for d in DEEPER for f in (home / d).glob("*") if f.is_file() and (NAMES.match(f.name) or (d == "fonts" and f.suffix == ".txt"))}
     if package["license_file"]:
         files.add(home / package["license_file"])
     for file in sorted(files):

@@ -1,13 +1,13 @@
 # Builds Vitro.exe with Microsoft's tools, packs the archive that people get, checks this archive with
 # Microsoft Defender and runs the tests on a real Windows desktop. The results come back as branches:
 # ci-build-... (the archive, the verdict of Defender, pictures) and ci-tests-... (the logs of the tests).
+# release.yml publishes from there.
 # The actions are named by commit: a tag could be moved to other code.
 name: Build
 
 on:
   push:
-    branches: [main, next]
-    paths-ignore: ["README.md"]
+    branches: [next]
   workflow_dispatch:
 
 permissions:

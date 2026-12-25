@@ -1,8 +1,9 @@
 <#
   Starts the finished Vitro.exe on a real Windows desktop and takes pictures: the first page, the VPN
   window, a VPN network with the real Wintun driver, and the same window after the network was
-  deleted. The clicks go to fixed places of the 1000 x 680 and 600 x 625 windows at 100 %. The last
-  line of the report is "verdict: good" or "verdict: bad".
+  deleted. The clicks go to fixed places of the 1000 x 680 and 600 x 625 windows at 100 %. Before
+  that the program starts several times in a row: its window has to come every time. The last line
+  of the report is "verdict: good" or "verdict: bad".
 #>
 param(
     [Parameter(Mandatory)] [string] $Exe,
@@ -76,15 +77,35 @@ function Show-Adapter([string] $when) {
     $up
 }
 
-$data = Join-Path ([IO.Path]::GetTempPath()) 'vitro-app-check'
-Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
-$bad = [System.Collections.Generic.List[string]]::new()
-[void](Start-Process $Exe -ArgumentList '--data-dir', $data -PassThru)
+# Starts the program with new settings and returns the seconds until its window came, or nothing.
 # Without OpenGL the program starts a second copy of itself: the log tells when the window is there.
-for ($i = 0; $i -lt 120; $i++) {
-    if ((Get-Content "$data\vitro.log" -Raw -ErrorAction SilentlyContinue) -match 'window opened') { break }
-    Start-Sleep -Milliseconds 500
+function Start-Vitro([string] $data, [int] $seconds) {
+    Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    [void](Start-Process $Exe -ArgumentList '--data-dir', $data -PassThru)
+    while ($clock.Elapsed.TotalSeconds -lt $seconds) {
+        if ((Get-Content "$data\vitro.log" -Raw -ErrorAction SilentlyContinue) -match 'window opened') { return $clock.Elapsed.TotalSeconds }
+        Start-Sleep -Milliseconds 50
+    }
 }
+
+$bad = [System.Collections.Generic.List[string]]::new()
+$times = foreach ($i in 1..8) {
+    $data = Join-Path ([IO.Path]::GetTempPath()) "vitro-app-start-$i"
+    $took = Start-Vitro $data 30
+    if ($null -eq $took) {
+        Say "start $i`: no window"
+        Save-Screen "0-start-$i"
+        Get-Content "$data\vitro.log" -ErrorAction SilentlyContinue | ForEach-Object { Say "    $_" }
+        $bad.Add("no window at start $i")
+    } else { '{0:n1}' -f $took }
+    Get-Process Vitro -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 1
+}
+Say "seconds until the window came, start after start: $($times -join ', ')"
+
+$data = Join-Path ([IO.Path]::GetTempPath()) 'vitro-app-check'
+[void](Start-Vitro $data 60)
 Start-Sleep 8
 $main = Wait-Window 'Vitro' 10
 $owner = 0u
@@ -97,14 +118,36 @@ Start-Sleep 5
 Save-Screen '1-home'
 [void](Show-Adapter 'before')
 
+# What runs as Vitro, to explain a window that did not come.
+function Show-Processes {
+    Get-CimInstance Win32_Process -Filter "Name='Vitro.exe'" | ForEach-Object { Say "    process $($_.ProcessId) of $($_.ParentProcessId): $($_.CommandLine)" }
+}
+
 # The button of the VPN lies under a text whose height depends on the network: try the places in turn.
 $vpn = [IntPtr]::Zero
 foreach ($y in 523, 508, 538, 553, 493) {
     Click $main 161 $y
     $vpn = Wait-Window 'Vitro VPN' 5
     if ($vpn -ne [IntPtr]::Zero) { Say "VPN window: open (button at $y)"; break }
+    Say "VPN window: not there after a click at $y"
+    Show-Processes
+    Save-Screen "2-click-at-$y"
 }
-if ($vpn -eq [IntPtr]::Zero) { Say 'VPN window: not found'; Save-Screen '2-no-vpn-window'; $bad.Add('no VPN window') }
+if ($vpn -eq [IntPtr]::Zero) {
+    $bad.Add('no VPN window')
+    Get-Content "$data\vitro.log" | Select-Object -Last 8 | ForEach-Object { Say "    $_" }
+    # The same start without the button, to see where it ends.
+    $token = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLower()
+    $stop = [Threading.EventWaitHandle]::new($false, 'ManualReset', "Local\Vitro.VPN.Exit.$token")
+    $show = [Threading.EventWaitHandle]::new($false, 'AutoReset', "Local\Vitro.VPN.Show.$token")
+    $run = Start-Process $Exe -ArgumentList '--vpn-window', $owner, 'ru', $token, '--dx' -PassThru
+    $direct = Wait-Window 'Vitro VPN' 8
+    Say "started without the button: window $(if ($direct -ne [IntPtr]::Zero) { 'open' } else { 'not found' }), process $(if ($run.HasExited) { "ended with $($run.ExitCode)" } else { 'running' })"
+    Show-Processes
+    Save-Screen '2-without-the-button'
+    [void]$stop.Set()
+    Start-Sleep 3
+}
 else {
     [void][Desk]::SetWindowPos($vpn, [IntPtr]::Zero, 200, 0, 0, 0, 0x41)
     Start-Sleep 2

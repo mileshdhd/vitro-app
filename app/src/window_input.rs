@@ -438,12 +438,18 @@ impl InputSink for WindowInput {
             let Some((to, local, screen)) = self.hit() else { return };
             let Some(pos) = point_param(local) else { return };
             let msg = if self.doubled(to, screen) { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN };
-            let _front = if front::working() { front::other(self.window.hwnd(), self.pid).map(front::keep) } else { None };
-            if _front.is_some() && self.chromium(to) {
-                // Active before the press, the window has nothing to rearrange
-                // during it. Otherwise Windows would report the place of the
-                // real pointer to the pressed page, again without a button.
+            let other = front::other(self.window.hwnd(), self.pid);
+            let working = other.is_some() && front::working();
+            let _front = other.filter(|_| working).map(front::keep);
+            if other.is_some() && self.chromium(to) {
+                // Active before the press, the window has less to rearrange
+                // after it. Windows reports the place of the real pointer to
+                // the pressed page then, again without a button.
                 front::bring(self.window.hwnd());
+                if !working {
+                    // Nobody is held up by a moment more.
+                    std::thread::sleep(front::PAUSE);
+                }
             }
             if self.settle(to) && self.send(to, msg, self.held(true), pos) {
                 self.pressed = Some(to);
@@ -651,6 +657,8 @@ pub(crate) mod front {
     };
 
     pub(crate) const WORKING_MS: u32 = 3000;
+    /// How long a window of a browser takes to look like the active one.
+    pub(super) const PAUSE: std::time::Duration = std::time::Duration::from_millis(30);
 
     /// Whether the person at this computer used the mouse or the keyboard in
     /// the last seconds. Messages of a remote person do not count here.
