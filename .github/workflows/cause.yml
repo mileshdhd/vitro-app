@@ -1,0 +1,52 @@
+# Why did the window of Vitro once not come on a runner, which has no OpenGL? The published program is
+# started hundreds of times, and every start without a window is written down.
+# Runs on a push to the branch "cause", the report comes back as the branch "ci-cause".
+name: Cause of the missing window
+
+on:
+  push:
+    branches: [cause]
+
+permissions:
+  contents: write
+
+jobs:
+  starts:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PROGRAM: https://github.com/mileshdhd/vitro-app/releases/download/v0.11.1/Vitro-0.11.1-Windows-x64.zip
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: The published program
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:PROGRAM -OutFile program.zip
+          Expand-Archive program.zip program
+          rustc --crate-type cdylib -C target-feature=+crt-static -o planted.dll ci/planted.rs
+      - name: Among foreign libraries
+        shell: pwsh
+        run: |
+          python ci/starts.py program/Vitro.exe results/foreign.txt 120 planted.dll
+          exit 0
+      - name: By itself
+        shell: pwsh
+        run: |
+          python ci/starts.py program/Vitro.exe results/plain.txt 200
+          exit 0
+      - name: With the real-time protection of Defender
+        shell: pwsh
+        run: |
+          (Get-MpPreference).ExclusionPath | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -DisableScriptScanning $false
+          Start-Sleep 20
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled | Format-List | Out-File results/protected.txt -Encoding utf8
+          python ci/starts.py program/Vitro.exe results/protected.txt 200
+          exit 0
+      - name: Publish
+        if: always()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sh ci/publish.sh results "ci-${GITHUB_REF_NAME}"

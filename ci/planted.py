@@ -109,29 +109,35 @@ def say(text):
         out.write(text + "\n")
 
 
-exe, planted, report = (pathlib.Path(a).resolve() for a in sys.argv[1:4])
-report.parent.mkdir(parents=True, exist_ok=True)
-# A program that cannot start ends at once instead of showing a message; the ones started here inherit it.
-ctypes.windll.kernel32.SetErrorMode(1)
-program = Program(exe.read_bytes())
-linked = [n for n in program.imports() if not n.startswith("api-ms-")]
-names = sorted(set(linked) | {f"{n}.dll" for n in AT_RUN_TIME})
-flags = program.u16(program.flags_at())
-say(f"{exe.name} is linked to {len(linked)} libraries, flags for them: {flags:#x}")
-opened, ran = attempt("Vitro.exe among foreign libraries", program, names, planted)
-if not opened and not ran:
-    # Windows itself may refuse one of them. Then the window has to open among all the others.
-    stopping, ran = blockers(program, names, planted)
-    say(f"the window does not open beside: {', '.join(stopping) or 'only all of them together'}")
-    if stopping and len(stopping) < 4 and not set(stopping) & set(linked):
-        opened, more = attempt("Vitro.exe among the others", program, [n for n in names if n not in stopping], planted)
-        ran += more
-kept = opened and not ran
-struct.pack_into("<H", program.data, program.flags_at(), 0)
-opened, ran = attempt("the same without the flag", program, names, planted)
-seen = bool(ran) or not opened
-if not seen:
-    say("the check itself sees nothing: a program without the flag did not fail")
-good = kept and seen and flags == SYSTEM32_ONLY
-say(f"foreign libraries: {'kept out' if good else 'PROBLEM'}")
-sys.exit(0 if good else 1)
+def foreign_names(program):
+    """The libraries to lay beside it: the ones it is linked to and the ones it asks for."""
+    return sorted({n for n in program.imports() if not n.startswith("api-ms-")} | {f"{n}.dll" for n in AT_RUN_TIME})
+
+
+if __name__ == "__main__":
+    exe, planted, report = (pathlib.Path(a).resolve() for a in sys.argv[1:4])
+    report.parent.mkdir(parents=True, exist_ok=True)
+    # A program that cannot start ends at once instead of showing a message; the ones started here inherit it.
+    ctypes.windll.kernel32.SetErrorMode(1)
+    program = Program(exe.read_bytes())
+    linked = [n for n in program.imports() if not n.startswith("api-ms-")]
+    names = foreign_names(program)
+    flags = program.u16(program.flags_at())
+    say(f"{exe.name} is linked to {len(linked)} libraries, flags for them: {flags:#x}")
+    opened, ran = attempt("Vitro.exe among foreign libraries", program, names, planted)
+    if not opened and not ran:
+        # Windows itself may refuse one of them. Then the window has to open among all the others.
+        stopping, ran = blockers(program, names, planted)
+        say(f"the window does not open beside: {', '.join(stopping) or 'only all of them together'}")
+        if stopping and len(stopping) < 4 and not set(stopping) & set(linked):
+            opened, more = attempt("Vitro.exe among the others", program, [n for n in names if n not in stopping], planted)
+            ran += more
+    kept = opened and not ran
+    struct.pack_into("<H", program.data, program.flags_at(), 0)
+    opened, ran = attempt("the same without the flag", program, names, planted)
+    seen = bool(ran) or not opened
+    if not seen:
+        say("the check itself sees nothing: a program without the flag did not fail")
+    good = kept and seen and flags == SYSTEM32_ONLY
+    say(f"foreign libraries: {'kept out' if good else 'PROBLEM'}")
+    sys.exit(0 if good else 1)
