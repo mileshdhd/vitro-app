@@ -1,7 +1,7 @@
 //! Viewer side: turning what the person typed into an open, authenticated
 //! connection.
 use crate::code::{split_host_port, Target, DEFAULT_SERVER_PORT};
-use crate::crypto::{client_handshake, sharing_handshake, HsError, Role};
+use crate::crypto::{known_handshake, sharing_handshake, DeviceKey, HsError, Role};
 use crate::relay::{self, RelayError};
 use crate::session::Conn;
 use crate::transport::Transport;
@@ -49,17 +49,30 @@ pub fn join_host_port(host: &str, port: u16) -> String {
     }
 }
 
+/// How this computer introduces itself to one that keeps a list of those
+/// that connected: the key and the name on its card.
+#[derive(Clone, Copy)]
+pub struct Introduction<'a> {
+    pub key: &'a DeviceKey,
+    pub name: &'a str,
+}
+
 /// Opens a connection to the computer named by `target` and proves the
 /// password. Blocks for as long as the network needs (up to about a minute
 /// when the person at the other side is asked for permission).
 pub fn connect(target: &Target, password: &str, server: &ServerSettings) -> Result<Conn, ConnectError> {
-    connect_as(target, password, server, false)
+    connect_as(target, password, server, false, None)
+}
+
+/// The same for a computer that wants to be recognized the next time.
+pub fn connect_introduced(target: &Target, password: &str, server: &ServerSettings, me: Introduction) -> Result<Conn, ConnectError> {
+    connect_as(target, password, server, false, Some(me))
 }
 
 /// An explicit request from the person sharing this desktop. It can
 /// connect to a direct address or an online peer and requires the receiver's approval.
 pub fn offer_screen(target: &Target, password: &str) -> Result<Conn, ConnectError> {
-    connect_as(target, password, &ServerSettings::default(), true)
+    connect_as(target, password, &ServerSettings::default(), true, None)
 }
 
 /// Connect with the active Auto-P2P listener when possible. If the local
@@ -67,7 +80,7 @@ pub fn offer_screen(target: &Target, password: &str) -> Result<Conn, ConnectErro
 #[cfg(feature = "internet")]
 pub fn connect_p2p(code: &str, password: &str, sharing: bool, ready: Option<crate::internet::Dialer>) -> Result<Conn, ConnectError> {
     let stream = crate::internet::dial(code, ready).map_err(|e| ConnectError::Unreachable(e.to_string()))?;
-    authenticate(stream, password, sharing)
+    authenticate(stream, password, sharing, None)
 }
 
 const DIAL_TIMEOUT: Duration = Duration::from_secs(8);
@@ -134,16 +147,17 @@ fn desktop_stream(target: &Target, server: &ServerSettings) -> Result<TcpStream,
     direct_stream(target)
 }
 
-fn connect_as(target: &Target, password: &str, server: &ServerSettings, sharing: bool) -> Result<Conn, ConnectError> {
+fn connect_as(target: &Target, password: &str, server: &ServerSettings, sharing: bool, me: Option<Introduction>) -> Result<Conn, ConnectError> {
     #[cfg(feature = "internet")]
     if let Target::Internet(code) = target {
-        return connect_p2p(code, password, sharing, None);
+        let stream = crate::internet::dial(code, None).map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+        return authenticate(stream, password, sharing, me);
     }
-    authenticate(desktop_stream(target, server)?, password, sharing)
+    authenticate(desktop_stream(target, server)?, password, sharing, me)
 }
 
 #[cfg(feature = "internet")]
-pub use cancellable::{connect_cancellable, connect_p2p_cancellable, join_room_cancellable, offer_screen_cancellable, Cancel};
+pub use cancellable::{connect_cancellable, join_room_cancellable, offer_screen_cancellable, Cancel};
 
 #[cfg(feature = "internet")]
 mod cancellable {
@@ -290,23 +304,29 @@ mod cancellable {
         ConnectError::Unreachable(error.to_string())
     }
 
-    pub fn connect_cancellable(target: &Target, password: &str, server: &ServerSettings, cancel: &Cancel) -> Result<Conn, ConnectError> {
+    /// `ready` is the active Auto-P2P listener, which can place the call to
+    /// a twelve-digit code.
+    pub fn connect_cancellable(
+        target: &Target,
+        password: &str,
+        server: &ServerSettings,
+        ready: Option<Dialer>,
+        me: Option<Introduction>,
+        cancel: &Cancel,
+    ) -> Result<Conn, ConnectError> {
         if let Target::Internet(code) = target {
-            return connect_p2p_cancellable(code, password, false, None, cancel);
+            let stream = crate::internet::dial_cancellable(code, ready, cancel).map_err(unreachable)?;
+            return authenticate(stream, password, false, me);
         }
-        cancel.tcp(|| desktop_stream(target, server), |s| authenticate(s, password, false))
+        cancel.tcp(|| desktop_stream(target, server), |s| authenticate(s, password, false, me))
     }
 
-    pub fn offer_screen_cancellable(target: &Target, password: &str, cancel: &Cancel) -> Result<Conn, ConnectError> {
+    pub fn offer_screen_cancellable(target: &Target, password: &str, ready: Option<Dialer>, cancel: &Cancel) -> Result<Conn, ConnectError> {
         if let Target::Internet(code) = target {
-            return connect_p2p_cancellable(code, password, true, None, cancel);
+            let stream = crate::internet::dial_cancellable(code, ready, cancel).map_err(unreachable)?;
+            return authenticate(stream, password, true, None);
         }
-        cancel.tcp(|| direct_stream(target), |s| authenticate(s, password, true))
-    }
-
-    pub fn connect_p2p_cancellable(code: &str, password: &str, sharing: bool, ready: Option<Dialer>, cancel: &Cancel) -> Result<Conn, ConnectError> {
-        let stream = crate::internet::dial_cancellable(code, ready, cancel).map_err(unreachable)?;
-        authenticate(stream, password, sharing)
+        cancel.tcp(|| direct_stream(target), |s| authenticate(s, password, true, None))
     }
 
     pub fn join_room_cancellable(target: &Target, password: &str, name: &str, ready: Option<Dialer>, cancel: &Cancel) -> Result<Conn, ConnectError> {
@@ -395,12 +415,13 @@ fn room_login(mut stream: impl Transport, password: &str, name: &str) -> Result<
     }
 }
 
-fn authenticate(mut stream: impl Transport, password: &str, sharing: bool) -> Result<Conn, ConnectError> {
+fn authenticate(mut stream: impl Transport, password: &str, sharing: bool, me: Option<Introduction>) -> Result<Conn, ConnectError> {
     let io = |e: std::io::Error| ConnectError::Handshake(HsError::Io(e));
     stream.read_limit(Duration::from_secs(45)).map_err(io)?;
     stream.write_limit(Duration::from_secs(20)).map_err(io)?;
     let keys =
-        if sharing { sharing_handshake(&mut stream, password) } else { client_handshake(&mut stream, password) }.map_err(ConnectError::Handshake)?;
+        if sharing { sharing_handshake(&mut stream, password) } else { known_handshake(&mut stream, password, me.map(|me| (me.key, me.name))) }
+            .map_err(ConnectError::Handshake)?;
     stream.read_limit(Duration::from_secs(30)).map_err(io)?;
     stream.write_limit(Duration::from_secs(30)).map_err(io)?;
     stream.secure(&keys, Role::Client).map_err(io)

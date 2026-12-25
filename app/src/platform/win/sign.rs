@@ -91,18 +91,25 @@ unsafe fn sign_measure(hwnd: HWND, st: &mut SignState, sign: &Sign) -> (i32, i32
         let _ = GetTextExtentPoint32W(hdc, &units(text), &mut size);
         size.cx
     };
-    // Keep the comparison code and the scope of future access visible
-    // together. Only the trusted-device prompt has two lines.
-    let trust = sign.buttons.iter().any(|(_, act)| matches!(act, SignAct::Trust(_)));
-    let h = px(s, if trust { 58.0 } else { 40.0 });
-    let text_w = if trust { sign.text.lines().map(width).max().unwrap_or(0) } else { width(&sign.text).min(px(s, 520.0)) };
+    let widths: Vec<i32> = sign.buttons.iter().map(|(label, _)| width(label) + px(s, 28.0)).collect();
+    // A device that showed its code gets two lines: the code to compare and
+    // what the answers mean stay visible together, for as far as the screen
+    // is wide enough for them and the buttons.
+    let two = sign.text.contains('\n');
+    let h = px(s, if two { 58.0 } else { 40.0 });
+    let most = if two {
+        let buttons: i32 = widths.iter().map(|w| w + px(s, 6.0)).sum();
+        (GetSystemMetrics(SM_CXSCREEN) - buttons - px(s, 34.0 + 16.0 + 16.0)).max(px(s, 240.0))
+    } else {
+        px(s, 520.0)
+    };
+    let text_w = sign.text.lines().map(width).max().unwrap_or(0).min(most);
     let mut x = px(s, 34.0);
     st.text = RECT { left: x, top: 0, right: x + text_w, bottom: h };
     x += text_w + px(s, 16.0);
     st.buttons.clear();
     let button_y = (h - px(s, 28.0)) / 2;
-    for (label, _) in &sign.buttons {
-        let w = width(label) + px(s, 28.0);
+    for w in widths {
         st.buttons.push(RECT { left: x, top: button_y, right: x + w, bottom: h - button_y });
         x += w + px(s, 6.0);
     }
@@ -246,17 +253,20 @@ unsafe fn sign_paint(hwnd: HWND) {
             line(&sign.text, st.text);
         }
 
+        // "Always" stands back where there is also a yes for this one time.
+        let once = sign.buttons.iter().any(|(_, act)| matches!(act, SignAct::Allow(_)));
         for (i, (label, act)) in sign.buttons.iter().enumerate() {
             let Some(r) = st.buttons.get(i) else { break };
             let down = st.pressed == Some(i);
             let (body, edge, ink) = match act {
                 // Buttons that do not take clicks yet look the part.
                 _ if !st.live => (rgb(34, 36, 44), rgb(60, 64, 76), rgb(128, 132, 146)),
+                SignAct::Decline(_) => (if down { rgb(58, 62, 74) } else { rgb(40, 43, 52) }, rgb(84, 90, 106), rgb(236, 238, 244)),
+                SignAct::Trust(_) if once => (if down { rgb(44, 62, 104) } else { rgb(32, 46, 80) }, rgb(108, 150, 255), rgb(214, 226, 255)),
                 SignAct::Allow(_) | SignAct::Trust(_) => {
                     (if down { rgb(214, 218, 230) } else { rgb(240, 242, 248) }, rgb(240, 242, 248), rgb(16, 18, 24))
                 }
                 SignAct::End => (if down { rgb(74, 34, 38) } else { rgb(56, 30, 34) }, rgb(120, 54, 60), rgb(255, 128, 128)),
-                SignAct::Decline(_) => (if down { rgb(58, 62, 74) } else { rgb(40, 43, 52) }, rgb(84, 90, 106), rgb(236, 238, 244)),
             };
             fill(r, body, edge, px(s, 8.0));
             SetTextColor(hdc, ink);

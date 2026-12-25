@@ -556,7 +556,7 @@ fn dual_direct_falls_back_to_ipv4_with_one_approval_and_interactive_video() {
     viewer.session.send(Msg::Key { code: LAMP_KEY, down: true });
     viewer.until("dual direct input", |v| v.pixel(LAMP_AT.0, LAMP_AT.1) == BLUE);
     assert!(h.state.pending_ask().is_none());
-    assert_eq!(h.events.lock().unwrap().as_slice(), &[HostEvent::Started { from: "127.0.0.1".into(), via_server: false }]);
+    assert_eq!(h.events.lock().unwrap().as_slice(), &[HostEvent::Started { peer: String::new(), from: "127.0.0.1".into(), via_server: false }]);
     h.state.stop_session();
     viewer.until("dual direct closed", |v| v.closed.is_some());
 }
@@ -1055,6 +1055,325 @@ mod devices {
             wait_for("device host idle", || h.state.active().is_none());
             assert_eq!(internet.status(), Status::Ready(code.clone()));
         }
+    }
+}
+
+/// Computers that show a card when they connect, and the list the host keeps
+/// of them: some may come in without a question.
+mod computers {
+    use super::*;
+    use vitro_core::client::{connect_introduced, Introduction};
+    use vitro_core::crypto::DeviceKey;
+    use vitro_core::devices::{Book, Card};
+    use vitro_core::hostsvc::Question;
+
+    const PASSWORD: &str = "always the same password";
+
+    /// Gives the host a list and returns it with what was last saved of it.
+    fn keep_book(h: &Host) -> (Arc<Book>, Arc<Mutex<Vec<u8>>>) {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let k = kept.clone();
+        let save = move |bytes: &[u8]| {
+            *k.lock().unwrap() = bytes.to_vec();
+            true
+        };
+        let book = Arc::new(Book::open(None, Box::new(save)));
+        h.state.enable_book(book.clone());
+        (book, kept)
+    }
+
+    struct Pc {
+        key: DeviceKey,
+        name: &'static str,
+    }
+
+    impl Pc {
+        fn new(n: u8, name: &'static str) -> Pc {
+            Pc { key: DeviceKey::from_seed(&[n; 32]), name }
+        }
+
+        fn card(&self) -> Card {
+            Card { key: self.key.public(), name: self.name.into() }
+        }
+
+        fn call(&self, h: &Host, password: &str) -> Result<Conn, ConnectError> {
+            self.call_by(&Target::Direct(h.addr), password)
+        }
+
+        fn call_by(&self, target: &Target, password: &str) -> Result<Conn, ConnectError> {
+            connect_introduced(target, password, &no_server(), Introduction { key: &self.key, name: self.name })
+        }
+
+        /// Connects while the person at the host gives this answer, and
+        /// returns what that person was asked.
+        fn call_and_ask(&self, h: &Host, password: &str, say: Say) -> (Result<Conn, ConnectError>, Question) {
+            let asked = reply(h, say);
+            let result = self.call(h, password);
+            (result, asked.join().unwrap())
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Say {
+        Yes,
+        Always,
+        No,
+    }
+
+    /// Answers the next question at the host, on a thread of its own.
+    fn reply(h: &Host, say: Say) -> std::thread::JoinHandle<Question> {
+        let st = h.state.clone();
+        std::thread::spawn(move || {
+            wait_for("the question appears", || st.question().is_some());
+            let q = st.question().unwrap();
+            match say {
+                Say::Yes => st.answer_ask(q.id, true),
+                Say::Always => st.approve_device(q.id),
+                Say::No => st.answer_ask(q.id, false),
+            }
+            q
+        })
+    }
+
+    /// The session works, and then it is over.
+    fn leave(h: &Host, conn: Conn) {
+        let mut v = Viewer::new(conn);
+        v.until("a picture", |v| v.frames > 0);
+        h.state.stop_session();
+        v.until("the end of the session", |v| v.closed.is_some());
+        wait_for("the host is free", || h.state.active().is_none());
+    }
+
+    fn careful_host() -> Host {
+        let h = host(PASSWORD);
+        h.state.ask_before.store(true, Ordering::SeqCst);
+        h
+    }
+
+    fn declined(result: Result<Conn, ConnectError>) -> bool {
+        matches!(result, Err(ConnectError::Handshake(HsError::Declined)))
+    }
+
+    #[test]
+    fn a_computer_that_was_told_always_is_not_asked_about_again() {
+        let h = careful_host();
+        let (book, kept) = keep_book(&h);
+        let anna = Pc::new(1, "ANNA-PC");
+        // A yes is for one time.
+        let (conn, question) = anna.call_and_ask(&h, PASSWORD, Say::Yes);
+        assert_eq!((question.computer, question.lasting, question.from.as_str()), (Some(anna.card()), true, "127.0.0.1"));
+        leave(&h, conn.unwrap());
+        assert_eq!(book.list().iter().map(|k| (k.name.as_str(), k.trusted)).collect::<Vec<_>>(), [("ANNA-PC", false)]);
+        // "Always" is for good, with the same password.
+        let (conn, question) = anna.call_and_ask(&h, PASSWORD, Say::Always);
+        assert!(question.lasting);
+        leave(&h, conn.unwrap());
+        let trusted = HostEvent::Trusted { name: "ANNA-PC".into(), from: "127.0.0.1".into() };
+        assert_eq!(h.events.lock().unwrap().iter().filter(|e| **e == trusted).count(), 1);
+        for _ in 0..2 {
+            leave(&h, anna.call(&h, PASSWORD).unwrap());
+        }
+        // Nobody was asked, so the record has to say who that was.
+        let came = HostEvent::Started { peer: "ANNA-PC".into(), from: "127.0.0.1".into(), via_server: false };
+        assert_eq!(h.events.lock().unwrap().iter().filter(|e| **e == came).count(), 4);
+        // Also after a restart of the host. The password is still needed.
+        let book = Arc::new(Book::open(Some(&kept.lock().unwrap()), Box::new(|_| true)));
+        h.state.enable_book(book.clone());
+        leave(&h, anna.call(&h, PASSWORD).unwrap());
+        assert!(matches!(anna.call(&h, "another password"), Err(ConnectError::Handshake(HsError::BadPassword))));
+        assert_eq!(h.events.lock().unwrap().iter().filter(|e| **e == trusted).count(), 1);
+
+        // Taken back: a running session ends at once, the next call asks.
+        let mut v = Viewer::new(anna.call(&h, PASSWORD).unwrap());
+        v.until("a picture", |v| v.frames > 0);
+        assert!(!h.state.trust_computer(&anna.key.public()), "whoever is connected must not hand out access");
+        assert!(h.state.revoke_computer(&anna.key.public(), false));
+        v.until("the end of the session", |v| v.closed.is_some());
+        wait_for("the host is free", || h.state.active().is_none());
+        let (result, question) = anna.call_and_ask(&h, PASSWORD, Say::No);
+        assert!(declined(result) && question.lasting);
+        assert!(h.state.revoke_computer(&anna.key.public(), true));
+        assert!(book.list().is_empty());
+    }
+
+    #[test]
+    fn the_name_is_no_proof_and_old_programs_are_asked_about_as_before() {
+        let h = careful_host();
+        keep_book(&h);
+        leave(&h, Pc::new(1, "ANNA-PC").call_and_ask(&h, PASSWORD, Say::Always).0.unwrap());
+        // The same name, another key.
+        assert!(declined(Pc::new(2, "ANNA-PC").call_and_ask(&h, PASSWORD, Say::No).0));
+        // A program from before the cards: "always" is not on offer, and is
+        // no answer either.
+        for (say, enters) in [(Say::Yes, true), (Say::Always, false)] {
+            let h = careful_host();
+            let (book, _) = keep_book(&h);
+            let asked = reply(&h, say);
+            let result = connect(&Target::Direct(h.addr), PASSWORD, &no_server());
+            let question = asked.join().unwrap();
+            assert_eq!((question.computer, question.lasting), (None, false));
+            assert_eq!(result.is_ok(), enters);
+            assert!(book.list().is_empty());
+        }
+        // A new program at a host that keeps no list.
+        let h = careful_host();
+        let (conn, question) = Pc::new(1, "ANNA-PC").call_and_ask(&h, PASSWORD, Say::Yes);
+        leave(&h, conn.unwrap());
+        assert_eq!(question.computer, None);
+    }
+
+    #[test]
+    fn the_owner_can_say_always_later_from_the_list() {
+        let h = careful_host();
+        let (book, _) = keep_book(&h);
+        let anna = Pc::new(1, "ANNA-PC");
+        assert!(!h.state.trust_computer(&anna.key.public()), "it was never here");
+        leave(&h, anna.call_and_ask(&h, PASSWORD, Say::Yes).0.unwrap());
+        assert!(h.state.trust_computer(&anna.key.public()));
+        leave(&h, anna.call(&h, PASSWORD).unwrap());
+        assert!(book.list()[0].trusted);
+    }
+
+    #[test]
+    fn always_goes_with_a_password_that_stays_the_same() {
+        let h = careful_host();
+        let (book, _) = keep_book(&h);
+        let anna = Pc::new(1, "ANNA-PC");
+        leave(&h, anna.call_and_ask(&h, PASSWORD, Say::Always).0.unwrap());
+        // Back to one-time passwords: the owner is asked again, "always" is
+        // not on offer, and not from the list either.
+        h.state.set_permanent(None);
+        assert!(!h.state.trust_computer(&anna.key.public()));
+        let first = h.state.one_time();
+        let (conn, question) = anna.call_and_ask(&h, &first, Say::Yes);
+        assert!(!question.lasting);
+        leave(&h, conn.unwrap());
+        assert_ne!(h.state.one_time(), first);
+        // With a new permanent password it comes in again, with that one only.
+        assert!(book.list()[0].trusted);
+        h.state.set_permanent(Some(Access::from_password("a new password")));
+        assert!(matches!(anna.call(&h, PASSWORD), Err(ConnectError::Handshake(HsError::BadPassword))));
+        leave(&h, anna.call(&h, "a new password").unwrap());
+    }
+
+    #[test]
+    fn a_computer_is_noted_where_nobody_is_asked_and_not_when_it_is_refused() {
+        let h = careful_host();
+        let (book, _) = keep_book(&h);
+        let (anna, boris) = (Pc::new(1, "ANNA-PC"), Pc::new(2, "BORIS-PC"));
+        assert!(declined(boris.call_and_ask(&h, PASSWORD, Say::No).0));
+        assert!(book.list().is_empty());
+        h.state.ask_before.store(false, Ordering::SeqCst);
+        leave(&h, anna.call(&h, PASSWORD).unwrap());
+        assert_eq!(book.list().iter().map(|k| (k.name.as_str(), k.trusted)).collect::<Vec<_>>(), [("ANNA-PC", false)]);
+    }
+
+    #[test]
+    fn whoever_comes_in_does_not_get_to_answer_always_for_another() {
+        let h = careful_host();
+        let (book, _) = keep_book(&h);
+        let (anna, boris) = (Pc::new(1, "ANNA-PC"), Pc::new(2, "BORIS-PC"));
+        leave(&h, anna.call_and_ask(&h, PASSWORD, Say::Always).0.unwrap());
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| boris.call(&h, PASSWORD));
+            wait_for("the question about Boris", || h.state.question().is_some());
+            let id = h.state.question().unwrap().id;
+            let mut v = Viewer::new(anna.call(&h, PASSWORD).unwrap());
+            v.until("a picture", |v| v.frames > 0);
+            assert!(h.state.question().is_none(), "the question is gone before the viewer sees the screen");
+            h.state.approve_device(id);
+            assert!(declined(call.join().unwrap()));
+        });
+        assert_eq!(book.list().len(), 1);
+    }
+
+    #[test]
+    fn taking_access_back_beats_a_call_that_is_under_way() {
+        let h = careful_host();
+        let (book, _) = keep_book(&h);
+        let anna = Pc::new(1, "ANNA-PC");
+        leave(&h, anna.call_and_ask(&h, PASSWORD, Say::Yes).0.unwrap());
+        // The yes comes after the computer was struck off the list.
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| anna.call(&h, PASSWORD));
+            wait_for("the question", || h.state.question().is_some());
+            assert!(h.state.revoke_computer(&anna.key.public(), true));
+            h.state.approve_device(h.state.question().unwrap().id);
+            assert!(declined(call.join().unwrap()));
+        });
+        assert!(book.list().is_empty());
+        no_session(&h);
+    }
+
+    fn no_session(h: &Host) {
+        assert!(h.state.active().is_none() && h.state.question().is_none());
+    }
+
+    #[test]
+    fn a_room_knows_no_computers() {
+        use vitro_core::room::Room;
+        let h = careful_host();
+        let (book, _) = keep_book(&h);
+        let anna = Pc::new(1, "ANNA-PC");
+        leave(&h, anna.call_and_ask(&h, PASSWORD, Say::Always).0.unwrap());
+        let room = Room::native("host");
+        h.state.start_room(room.clone()).unwrap();
+        assert!(matches!(anna.call(&h, PASSWORD), Err(ConnectError::Handshake(HsError::Version))));
+        h.state.stop_room();
+        assert!(h.state.visiting_room(true));
+        assert!(!h.state.trust_computer(&anna.key.public()));
+        assert!(matches!(anna.call(&h, PASSWORD), Err(ConnectError::Handshake(HsError::Busy))));
+        assert!(h.state.visiting_room(false));
+        leave(&h, anna.call(&h, PASSWORD).unwrap());
+        assert_eq!(book.list().len(), 1);
+    }
+
+    /// All of a lasting access over the public network: one code, one
+    /// password, one "always", and a restart of the host in between.
+    #[cfg(feature = "internet")]
+    #[test]
+    #[ignore = "requires the public iroh test network"]
+    fn internet_code_and_access_outlive_a_restart() {
+        use vitro_core::internet::{Internet, Status};
+        let password = vitro_core::code::strong_password();
+        let h = host(&password);
+        h.state.ask_before.store(true, Ordering::SeqCst);
+        let (book, _) = keep_book(&h);
+        let (anna, boris) = (Pc::new(1, "ANNA-PC"), Pc::new(2, "BORIS-PC"));
+        let identity = vitro_core::crypto::random_bytes();
+        let online = |region| {
+            let internet = Internet::start(identity, region, h.state.clone(), h.platform.clone(), Arc::new(|| {}));
+            internet.keep_code(true);
+            let start = Instant::now();
+            loop {
+                if let Status::Ready(code) = internet.status() {
+                    println!("code ready in {:?}", start.elapsed());
+                    break (internet, code);
+                }
+                assert!(start.elapsed() < Duration::from_secs(35), "the host did not come online");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        let (internet, code) = online(None);
+        let target = vitro_core::code::parse_target(&code).unwrap();
+        let asked = reply(&h, Say::Always);
+        leave(&h, anna.call_by(&target, &password).unwrap());
+        assert_eq!(asked.join().unwrap().computer, Some(anna.card()));
+        assert_eq!(internet.status(), Status::Ready(code.clone()), "the code outlives a session");
+        let region = internet.connected_region();
+        drop(internet);
+
+        let (_internet, again) = online(region);
+        assert_eq!(again, code);
+        let start = Instant::now();
+        leave(&h, anna.call_by(&target, &password).unwrap());
+        println!("a whole visit without a question took {:?}", start.elapsed());
+        // Nobody else gets in by the same code and password.
+        let asked = reply(&h, Say::No);
+        assert!(declined(boris.call_by(&target, &password)));
+        assert_eq!(asked.join().unwrap().computer, Some(boris.card()));
+        assert_eq!(book.list().len(), 1);
     }
 }
 
@@ -2134,7 +2453,7 @@ fn a_whole_session_picture_input_clipboard_goodbye() {
     // What happened is on record for the person at the host.
     wait_for("the end of the session is on record", || h.events.lock().unwrap().len() == 2);
     let events = h.events.lock().unwrap().clone();
-    assert_eq!(events[0], HostEvent::Started { from: "127.0.0.1".into(), via_server: false });
+    assert_eq!(events[0], HostEvent::Started { peer: String::new(), from: "127.0.0.1".into(), via_server: false });
     assert!(matches!(&events[1], HostEvent::Ended { peer, from, via_server: false, .. } if peer == "test-viewer" && from == "127.0.0.1"));
 }
 
@@ -2462,7 +2781,7 @@ fn a_session_through_the_rendezvous_server() {
     // The record says that the call came through the server and from where.
     let events = h.events.lock().unwrap().clone();
     assert_eq!(events[0], HostEvent::WrongPassword { from: "127.0.0.1".into(), via_server: true });
-    assert_eq!(events[1], HostEvent::Started { from: "127.0.0.1".into(), via_server: true });
+    assert_eq!(events[1], HostEvent::Started { peer: String::new(), from: "127.0.0.1".into(), via_server: true });
 
     // The registration survives a session and the host can be reached again.
     let mut v2 = Viewer::new(connect(&id, "pw2345", &server).expect("second connect"));

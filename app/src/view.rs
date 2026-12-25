@@ -118,6 +118,8 @@ pub struct Session {
     /// The password, if the person asked to remember it; taken once the
     /// computer is on the list of recent ones.
     pub keep_password: Option<String>,
+    /// The person allowed the relay for this code once and for all.
+    pub keep_relay: bool,
     size: (usize, usize),
     picture: Option<TextureHandle>,
     small: Small,
@@ -163,6 +165,7 @@ impl Session {
             host_name: String::new(),
             remembered: false,
             keep_password: None,
+            keep_relay: false,
             files: FilesPanel::new(ctx),
             size: (0, 0),
             picture: None,

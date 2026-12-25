@@ -2,6 +2,8 @@
 use crate::config::Lang;
 use vitro_core::client::ConnectError;
 use vitro_core::crypto::HsError;
+use vitro_core::devices::card_code;
+use vitro_core::hostsvc::Question;
 use vitro_core::relay::RelayError;
 
 macro_rules! texts {
@@ -119,8 +121,14 @@ texts! {
     ask_device: "Сверьте код {} на телефоне.\nРазрешить управление ПК сейчас и при следующих входах без запроса?",
         "Check that {} matches the code on your phone.\nAllow control of this PC now and on future connections without asking?";
     trust_phone: "Доверять", "Trust";
+    ask_way_p2p: "через «Авто-P2P»", "over Auto-P2P";
+    ask_way_address: "адрес {}", "address {}";
+    ask_computer: "Введён верный пароль. Разрешить управление этим ПК?", "Correct password. Allow control of this PC?";
+    ask_computer_always: "Разрешить управление этим ПК? «Всегда разрешать»: дальше без вопроса.",
+        "Allow control of this PC? “Always allow”: no question from now on.";
     via_server: "через сервер связи", "through the rendezvous server";
     allow: "Разрешить", "Allow";
+    allow_always: "Всегда разрешать", "Always allow";
     decline: "Отклонить", "Decline";
     active_text: "Сейчас подключён: {}", "Connected now: {}";
     end_session: "Завершить", "End";
@@ -134,6 +142,8 @@ texts! {
     hide_pass: "Скрыть пароль", "Hide the password";
     connect: "Подключиться", "Connect";
     connecting: "Подключаюсь…", "Connecting…";
+    own_code_asked: "Код этого компьютера: {}. Друг с Vitro 0.12 видит его в запросе и может сверить с вами.",
+        "The code of this computer: {}. A friend with Vitro 0.12 sees it in the request and can compare it with you.";
     cancel: "Отмена", "Cancel";
     remember_pass: "Запомнить пароль", "Remember the password";
     remember_pass_hint: "Пароль останется на этом компьютере, зашифрованный для вашей учётной записи Windows. Тогда недавний компьютер открывается одним щелчком. Имеет смысл для постоянного пароля: одноразовый после каждого сеанса другой.",
@@ -177,9 +187,35 @@ texts! {
     revoke_phone: "Отозвать", "Revoke";
     phone_revoked: "Телефон {} удалён из доверенных.", "Removed {} from trusted phones.";
     phone_revoke_failed: "Не удалось отозвать доступ телефона {}. Проверьте список доверенных телефонов.", "Could not revoke access for {}. Check the trusted phones list.";
+    code_always: "Постоянный код", "Permanent code";
+    code_always_desc: "«Авто-P2P» остаётся включённым после сеанса и перезапуска, поэтому код не меняется. Vitro всё это время на связи со службой iroh.",
+        "Auto-P2P stays on after a session and a restart, so the code does not change. Vitro stays in touch with the iroh service all that time.";
+    code_always_on: "Включён постоянно: код не меняется.", "Always on: the code does not change.";
+    code_always_make: "Сделать код постоянным", "Make this code permanent";
+    code_always_runs: "Чтобы подключаться в любое время, включите и «Запускать вместе с Windows», и «Значок рядом с часами».",
+        "To be reachable at any time, switch on both “Start with Windows” and “Icon beside the clock”.";
+    code_always_runs_fix: "Включить оба", "Switch both on";
+    n_code_not_kept: "«Постоянный код» выключен: вы выбрали другой способ связи. Включить его снова можно в расширенных настройках.",
+        "“Permanent code” is off: you chose another way to connect. You can switch it on again in the advanced settings.";
+    computers: "Компьютеры, которые подключались", "Computers that connected";
+    computers_desc: "Компьютер с пометкой «Всегда разрешать» входит без вопроса. Постоянный пароль ему всё равно нужен.",
+        "A computer marked “Always allow” comes in without a question. It still needs the permanent password.";
+    computers_need_password: "Чтобы разрешить компьютеру входить всегда, сначала задайте постоянный пароль.",
+        "Set a permanent password first to let a computer in at any time.";
+    computers_empty: "Список пуст. Компьютер с Vitro 0.12 появится здесь после первого подключения.",
+        "The list is empty. A computer with Vitro 0.12 appears here after its first connection.";
+    computers_not_service: "Служба Windows этот список не использует: у неё свой вход по постоянному паролю.",
+        "The Windows service does not use this list: it has a door of its own with the permanent password.";
+    computer_trusted: "входит без вопроса", "comes in without a question";
+    computer_asks: "по запросу", "asks first";
+    computer_allowed: "Компьютер {} теперь подключается без вопроса.", "{} now connects without a question.";
+    computer_revoked: "Компьютер {} снова будет спрашивать разрешение.", "{} will ask for permission again.";
+    computer_failed: "Не удалось изменить доступ компьютера {}. Проверьте список.", "Could not change the access of {}. Check the list.";
+    own_code: "Код этого компьютера: {}. Его видят друзья, когда вы подключаетесь к ним.",
+        "The code of this computer: {}. Friends see it when you connect to them.";
     permanent_short: "Слишком короткий: нужно хотя бы 10 знаков.", "Too short: at least 10 characters are needed.";
     ask_before: "Подтверждать вход в локальной сети", "Ask for approval on the LAN";
-    ask_before_desc: "Запрашивать разрешение и в локальной сети. В «Авто-P2P» оно нужно для всех устройств, кроме доверенных телефонов.", "Ask for approval on the LAN too. Auto-P2P requires approval for all devices except trusted phones.";
+    ask_before_desc: "Запрашивать разрешение и в локальной сети. Через интернет оно нужно всем, кроме доверенных телефонов и компьютеров с пометкой «Всегда разрешать».", "Ask for approval on the LAN too. Over the Internet everyone needs it except trusted phones and computers marked “Always allow”.";
     autostart: "Запускать вместе с Windows", "Start with Windows";
     permanent_common: "Слишком простой: такие пароли пробуют первыми. Возьмите несколько слов подряд или случайные знаки.",
         "Too simple: such passwords are tried first. Use several words in a row or random characters.";
@@ -241,6 +277,7 @@ texts! {
     j_ended: "Сеанс окончен: {}", "Session ended: {}";
     j_wrong: "Неверный пароль: {}", "Wrong password: {}";
     j_declined: "Не разрешено: {}", "Not allowed: {}";
+    j_trusted: "Разрешено всегда: {}", "Always allowed: {}";
     j_locked: "Подключения закрыты на {} после неверных паролей", "Connections closed for {} after wrong passwords";
     j_rotated: "Одноразовый пароль заменён", "The one-time password was replaced";
     j_file_in: "Получен файл: {}", "File received: {}";
@@ -256,6 +293,8 @@ texts! {
         "The window is closed and the program waits for connections. The icon beside the clock opens the window or quits.";
     note_connected: "К этому компьютеру подключились", "Someone connected to this computer";
     note_connected_from: "Откуда: {}", "From: {}";
+    note_trusted: "Новый постоянный доступ", "New permanent access";
+    note_trusted_text: "{} теперь подключается без вопроса.", "{} now connects without a question.";
     note_locked: "Слишком много неверных паролей", "Too many wrong passwords";
     note_locked_for: "Подключения закрыты на {} мин.", "Connections are closed for {} min.";
     autostart_failed: "Не получилось изменить автозапуск.", "The autostart setting could not be changed.";
@@ -420,9 +459,22 @@ pub fn tr(lang: Lang) -> &'static Tr {
 }
 
 /// The question shown when someone asks to be let in. `from` is empty for a
-/// request that came through the rendezvous server.
-pub fn ask_line(tr: &Tr, from: &str) -> String {
-    if let Some(code) = from.strip_prefix("device:") {
+/// request that came through the rendezvous server. For a device that showed
+/// its code there are two lines: who it is and what the answers mean.
+pub fn ask_line(tr: &Tr, q: &Question) -> String {
+    let from = q.from.as_str();
+    if let Some(computer) = &q.computer {
+        let way = match from {
+            "" => tr.via_server.to_owned(),
+            "Vitro P2P" => tr.ask_way_p2p.to_owned(),
+            address => tr.ask_way_address.replace("{}", address),
+        };
+        // The code stands before the name: a computer calls itself what it
+        // likes, and its name must not pass for the code.
+        let name = if computer.name.is_empty() { String::new() } else { format!("  ·  «{}»", computer.name) };
+        let about = if q.lasting { tr.ask_computer_always } else { tr.ask_computer };
+        format!("{} {}{name}  ·  {way}\n{about}", tr.code, card_code(&computer.key))
+    } else if let Some(code) = from.strip_prefix("device:") {
         tr.ask_device.replace("{}", code)
     } else if let Some(name) = from.strip_prefix("room:") {
         tr.ask_team.replace("{}", name)
@@ -537,25 +589,54 @@ mod tests {
         }
         same!(ask_text, active_text, n_locked, files_progress, files_saved_there, files_saved_here, drop_here, note_locked_for, j_locked);
         same!(j_started, j_ended, j_wrong, j_declined, j_file_in, j_file_out, j_files, news_sessions, news_last, news_wrong);
-        same!(ask_device, phone_revoked, phone_revoke_failed);
+        same!(ask_device, phone_revoked, phone_revoke_failed, ask_way_address, own_code, own_code_asked, note_trusted_text, j_trusted);
+        same!(computer_allowed, computer_revoked, computer_failed);
+    }
+
+    fn question(from: &str) -> Question {
+        Question { id: 81, from: from.into(), computer: None, lasting: false }
     }
 
     #[test]
     fn trust_is_reserved_for_a_device_prompt_in_both_languages() {
         use crate::platform::SignAct;
         for tr in [&RU, &EN] {
-            let phone = "device:FA012-B3456";
-            let lines = ask_line(tr, phone);
+            let phone = question("device:FA012-B3456");
+            let lines = ask_line(tr, &phone);
             assert!(lines.lines().next().unwrap().contains("FA012-B3456"));
             assert_eq!(lines.lines().count(), 2);
-            let (label, action) = SignAct::approval(tr, 81, phone);
-            assert_eq!(label, tr.trust_phone);
-            assert!(matches!(action, SignAct::Trust(81)));
+            assert!(SignAct::answers(tr, &phone) == [(tr.trust_phone, SignAct::Trust(81)), (tr.decline, SignAct::Decline(81))]);
             for other in ["room:device:FA012-B3456", "screen:127.0.0.1", "Vitro P2P", "127.0.0.1", ""] {
-                let (label, action) = SignAct::approval(tr, 82, other);
-                assert_eq!(label, tr.allow);
-                assert!(matches!(action, SignAct::Allow(82)));
+                let q = question(other);
+                assert!(SignAct::answers(tr, &q) == [(tr.allow, SignAct::Allow(81)), (tr.decline, SignAct::Decline(81))]);
+                assert_eq!(ask_line(tr, &q).lines().count(), 1);
             }
+        }
+    }
+
+    #[test]
+    fn a_computer_is_asked_about_by_its_code_and_always_is_there_only_if_it_counts() {
+        use crate::platform::SignAct;
+        use vitro_core::devices::Card;
+        let key = [7; 32];
+        let code = card_code(&key);
+        for tr in [&RU, &EN] {
+            for (from, way) in [("Vitro P2P", tr.ask_way_p2p), ("", tr.via_server), ("203.0.113.7", "203.0.113.7")] {
+                // A name that tries to look like a code and like an answer.
+                let name = "Код 00000-00000 {}";
+                let mut q = Question { computer: Some(Card { key, name: name.into() }), ..question(from) };
+                let text = ask_line(tr, &q);
+                let (who, about) = text.split_once('\n').unwrap();
+                assert!(who.starts_with(&format!("{} {code}", tr.code)) && who.contains(name) && who.ends_with(way), "{who}");
+                assert_eq!(about, tr.ask_computer);
+                assert!(SignAct::answers(tr, &q) == [(tr.allow, SignAct::Allow(81)), (tr.decline, SignAct::Decline(81))]);
+                q.lasting = true;
+                assert!(ask_line(tr, &q).ends_with(tr.ask_computer_always));
+                let three = [(tr.allow, SignAct::Allow(81)), (tr.allow_always, SignAct::Trust(81)), (tr.decline, SignAct::Decline(81))];
+                assert!(SignAct::answers(tr, &q) == three);
+            }
+            let nameless = Question { computer: Some(Card { key, name: String::new() }), ..question("") };
+            assert!(!ask_line(tr, &nameless).contains('«'));
         }
     }
 }

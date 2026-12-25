@@ -24,8 +24,8 @@ function Save-Screen([string] $name) {
     } catch { Say "no picture of the screen: $($_.Exception.Message)" }
 }
 
-function Test-Program([string] $package) {
-    $lines = cargo test --release --locked -p $package --no-run --message-format=json
+function Test-Program([string] $package, [string[]] $with = @()) {
+    $lines = cargo test --release --locked -p $package @with --no-run --message-format=json
     foreach ($line in $lines) {
         if ($line -notlike '*"executable":"*') { continue }
         $m = $line | ConvertFrom-Json
@@ -60,7 +60,7 @@ Say ((Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version | F
 Say ((Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution | Format-List | Out-String).Trim())
 Save-Screen 'desktop'
 
-$core = @(Test-Program 'vitro-core')
+$core = @(Test-Program 'vitro-core' @('--features', 'internet'))
 $app = @(Test-Program 'vitro')
 Say "`n== Ordinary tests"
 foreach ($p in $core) { Say "$($p.Name) ($($p.Kind)): $(Run $p @('--color=never') "core-$($p.Name)" 400)" }
@@ -74,6 +74,14 @@ foreach ($p in $app) {
         $log = 'desktop-' + ($name -replace '.*::')
         Say "$name`: $(Run $p @('--ignored', '--exact', '--nocapture', '--test-threads=1', $name) $log 150)"
     }
+}
+
+# The public network of iroh is not ours: a failure here has to be read, it need not be a fault of Vitro.
+Say "`n== The permanent code over the public iroh network"
+foreach ($p in $core | Where-Object { $_.Kind -eq 'test' }) {
+    $name = 'computers::internet_code_and_access_outlive_a_restart'
+    Say "$name`: $(Run $p @('--ignored', '--exact', '--nocapture', '--test-threads=1', $name) 'online-code' 150)"
+    Get-Content (Join-Path $Out 'online-code.txt') | Where-Object { $_ -match '^(code ready|a whole visit)' } | ForEach-Object { Say "      $_" }
 }
 
 Say "`n== A guest and the host in one browser, again and again"

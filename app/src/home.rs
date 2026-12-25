@@ -14,6 +14,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, Context, Id, Key, Layout, Rect, S
 use egui_phosphor::regular as icon;
 use std::time::{Duration, Instant};
 use vitro_core::code::group_digits;
+use vitro_core::devices::{card_code, Known};
 use vitro_core::internet::Status as P2pStatus;
 use vitro_core::reach::{Reach, Via, Why};
 use vitro_core::session::{Link, PathKind};
@@ -32,19 +33,24 @@ pub(crate) fn path_label(tr: &Tr, l: &Look, link: &Link) -> (&'static str, Color
 const ASK_GRACE: Duration = Duration::from_millis(700);
 const CODE_FIELD: &str = "connect-code";
 const PASS_FIELD: &str = "connect-password";
+/// Height of a line in the list of computers that connected before.
+const COMPUTER_ROW: f32 = 46.0;
 /// Where the height of the error line under the connect button is kept.
 const ERROR_HEIGHT: &str = "connect-error-height";
+/// How far down the page the settings begin, if they are open.
+const SETTINGS_AT: &str = "settings-at";
 
 impl App {
     pub fn show_home(&mut self, ctx: &Context) {
         let l = self.look();
         theme::paint_background(ctx, &l);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let page = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let full = ui.available_width();
                 let w = (full - 48.0).clamp(300.0, 960.0);
                 let x0 = ui.max_rect().left() + ((full - w) / 2.0).floor();
                 let column = Rect::from_min_size(pos2(x0, ui.cursor().top()), vec2(w, f32::INFINITY));
+                let mut settings_at = None;
                 // While everything fits the window, the cards sit a little
                 // lower so the page does not look top-heavy. The height of
                 // the page is known from the previous frame.
@@ -88,12 +94,39 @@ impl App {
                     ui.ctx().data_mut(|d| d.insert_temp(height_id, used));
                     if self.s.advanced_open {
                         ui.add_space(14.0);
+                        settings_at = Some(ui.cursor().top() - column.top());
                         self.settings(ui, &l, stacked);
                     }
                     ui.add_space(30.0);
                 });
+                settings_at
             });
+            self.steady_page(ctx, page);
         });
+    }
+
+    /// The cards above the settings grow and shrink with the state of the
+    /// connection. The page moves along, so that the settings do not slip
+    /// away under the pointer of somebody who is about to press a button
+    /// there. An error is worth a jump: it stands at the top of the page.
+    fn steady_page(&mut self, ctx: &Context, page: egui::scroll_area::ScrollAreaOutput<Option<f32>>) {
+        let id = Id::new(SETTINGS_AT);
+        let before = ctx.data(|d| d.get_temp::<Option<f32>>(id)).flatten();
+        ctx.data_mut(|d| d.insert_temp(id, page.inner));
+        let mut state = page.state;
+        let shown = state.offset.y;
+        if std::mem::take(&mut self.show_error) {
+            state.offset.y = 0.0;
+        } else if let (Some(before), Some(now)) = (before, page.inner) {
+            let looks_at = ctx.pointer_latest_pos().unwrap_or(page.inner_rect.center()).y - page.inner_rect.top();
+            if looks_at > before - shown {
+                state.offset.y = (shown + now - before).max(0.0);
+            }
+        }
+        if (state.offset.y - shown).abs() > 0.5 {
+            state.store(ctx, page.id);
+            ctx.request_discard("the page moves along with the settings");
+        }
     }
 
     fn header(&mut self, ui: &mut Ui, l: &Look) {
@@ -116,7 +149,8 @@ impl App {
     /// session, a message.
     pub(crate) fn banners(&mut self, ui: &mut Ui, l: &Look) {
         let tr = self.tr();
-        if let Some((id, from)) = self.backend.host.pending_ask() {
+        if let Some(q) = self.backend.host.question() {
+            let id = q.id;
             // A question that has only just appeared takes no clicks yet: a
             // click meant for something else, or for the question before it,
             // must not answer this one.
@@ -129,24 +163,29 @@ impl App {
                 }
             };
             let ready = since.elapsed() >= ASK_GRACE;
-            let (primary, action) = SignAct::approval(tr, id, &from);
-            let prompt = crate::i18n::ask_line(tr, &from);
+            let answers = SignAct::answers(tr, &q);
+            let prompt = crate::i18n::ask_line(tr, &q);
             let buttons = |ui: &mut Ui| {
                 if !ready {
                     ui.disable();
                 }
-                if glass_button(ui, l, None, tr.decline, Tone::Normal).clicked() {
-                    self.backend.sign_action(SignAct::Decline(id));
-                }
-                ui.add_space(8.0);
-                if primary_button(ui, l, primary, vec2(118.0, 36.0), ready).clicked() {
-                    self.backend.sign_action(action);
+                // Laid out from the right: the first answer is the big button.
+                for (i, (text, action)) in answers.iter().enumerate().rev() {
+                    let clicked = if i == 0 {
+                        primary_button(ui, l, text, vec2(118.0, 36.0), ready).clicked()
+                    } else {
+                        glass_button(ui, l, None, text, Tone::Normal).clicked()
+                    };
+                    if clicked {
+                        self.backend.sign_action(*action);
+                    }
+                    ui.add_space(8.0);
                 }
             };
-            if matches!(action, SignAct::Trust(_)) {
+            if prompt.contains('\n') {
                 // The ordinary strip truncates at two lines. Always show the
                 // comparison code and the explanation, even in a narrow window.
-                card(ui, l, "phone-approval", &mut |ui| {
+                card(ui, l, "device-approval", &mut |ui| {
                     let (code, scope) = prompt.split_once('\n').unwrap_or((&prompt, ""));
                     ui.horizontal_top(|ui| {
                         label(ui, icon::SHIELD_CHECK, icons(20.0), l.pal.accent);
@@ -349,7 +388,7 @@ impl App {
                 });
             });
             if accept != self.s.accept_incoming {
-                self.change_reception(accept, self.s.auto_p2p && accept);
+                self.change_reception(accept, accept && (self.s.auto_p2p || self.s.p2p_always));
                 ui.ctx().request_repaint();
             }
         }
@@ -405,12 +444,12 @@ impl App {
         });
         if let Some(next) = picked {
             match next {
-                Method::Relay => self.consent = Some(if team { Consent::CreateRoom } else { Consent::Listen }),
+                Method::Relay => self.consent = Some(if team { Consent::CreateRoom } else { Consent::Listen { always: false } }),
                 Method::Direct => self.switch_network(self.s.accept_incoming, false, true),
                 Method::Service => self.switch_network(self.s.accept_incoming, false, false),
                 other => {
                     if self.s.auto_p2p {
-                        self.finish_relay();
+                        self.leave_relay();
                     }
                     self.route = Some(other);
                 }
@@ -432,7 +471,7 @@ impl App {
             ui.add_space(4.);
             label(ui, about, regular(12.5), l.pal.text3);
         }
-        let resolved = selected.resolve(&status, self.internet.as_ref().map(|i| i.status()));
+        let resolved = selected.resolve(&status, self.backend.online_status());
         let suggest = matches!(resolved, Some(Shown::Adapter(Network::Physical, _) | Shown::Unavailable(_) | Shown::Nothing) | None)
             && (status.reach.is_some() || status.port.is_none())
             && !self.s.auto_p2p;
@@ -642,7 +681,7 @@ impl App {
                     if glass_button(ui, l, Some(icon::PLUGS_CONNECTED), if ru { "Включить ретранслятор" } else { "Enable relay" }, Tone::Normal)
                         .clicked()
                     {
-                        self.consent = Some(if team { Consent::CreateRoom } else { Consent::Listen });
+                        self.consent = Some(if team { Consent::CreateRoom } else { Consent::Listen { always: false } });
                     }
                     if link(ui, l, if ru { "Не сейчас" } else { "Not now" }, None, l.pal.text2).clicked() {
                         self.relay_dismissed = true;
@@ -650,7 +689,9 @@ impl App {
                 });
             } else {
                 let mut checked = on;
-                let detail = if on {
+                let detail = if on && self.s.p2p_always {
+                    self.tr().code_always_on
+                } else if on {
                     if ru {
                         "Ретранслятор разрешён до конца сеанса."
                     } else {
@@ -666,9 +707,15 @@ impl App {
                 });
                 if checked != on {
                     if checked {
-                        self.consent = Some(if team { Consent::CreateRoom } else { Consent::Listen });
+                        self.consent = Some(if team { Consent::CreateRoom } else { Consent::Listen { always: false } });
                     } else {
                         self.switch_network(self.s.accept_incoming, false, self.s.vitro_direct);
+                    }
+                }
+                if on && !team && !self.s.p2p_always {
+                    ui.add_space(2.);
+                    if link(ui, l, self.tr().code_always_make, Some(icon::ARROW_RIGHT), l.pal.accent).clicked() {
+                        self.consent = Some(Consent::Listen { always: true });
                     }
                 }
             }
@@ -805,6 +852,11 @@ impl App {
                 ui.add_space(-2.0);
                 ui.vertical(|ui| label(ui, error, regular(13.0), l.pal.bad));
             });
+        }
+        // The person at the other computer may ask which code is right.
+        if let Some(code) = self.own_code.as_ref().filter(|_| busy && self.share_mode == 0) {
+            ui.add_space(8.0);
+            label(ui, &tr.own_code_asked.replace("{}", code), regular(12.5), l.pal.text2);
         }
         let passing = ui.cursor().top() - below;
         ui.ctx().data_mut(|d| d.insert_temp(Id::new(ERROR_HEIGHT), passing));
@@ -989,7 +1041,13 @@ impl App {
                 self.perm_error = None;
             }
         }
-        if crate::platform::can_protect() && ui.is_enabled() && self.backend.can_manage_phones() {
+        ui.add_space(18.0);
+        self.settings_code(ui, l);
+        if crate::platform::can_protect() && ui.is_enabled() && self.backend.can_manage_devices() {
+            ui.add_space(18.0);
+            divider(ui, l);
+            ui.add_space(16.0);
+            self.settings_computers(ui, l);
             ui.add_space(18.0);
             divider(ui, l);
             ui.add_space(16.0);
@@ -1008,13 +1066,7 @@ impl App {
                 toggle(ui, l, &mut on);
             });
             if on != self.s.autostart {
-                match crate::platform::set_autostart(on) {
-                    Ok(()) => self.s.autostart = on,
-                    Err(e) => {
-                        crate::log(format!("autostart could not be changed: {e}"));
-                        self.say(NoticeKind::Bad, tr.autostart_failed.to_string());
-                    }
-                }
+                self.set_autostart(on);
             }
         }
         if cfg!(windows) || crate::platform::tray_alive() {
@@ -1031,6 +1083,134 @@ impl App {
             label(ui, icon::LOCK_KEY, icons(16.0), l.pal.text3);
             ui.vertical(|ui| label(ui, tr.security_note, regular(12.5), l.pal.text3));
         });
+    }
+
+    fn set_autostart(&mut self, on: bool) {
+        match crate::platform::set_autostart(on) {
+            Ok(()) => self.s.autostart = on,
+            Err(e) => {
+                crate::log(format!("autostart could not be changed: {e}"));
+                self.say(NoticeKind::Bad, self.tr().autostart_failed.to_string());
+            }
+        }
+    }
+
+    /// The code that stays the same: with the permanent password it makes an
+    /// access that does not have to be arranged anew every time.
+    fn settings_code(&mut self, ui: &mut Ui, l: &Look) {
+        let tr = self.tr();
+        let mut always = self.s.p2p_always;
+        ui.add_enabled_ui(self.can_change_reception() && self.service_ui.job.is_none(), |ui| {
+            setting(ui, l, "code-always", tr.code_always, tr.code_always_desc, 50.0, |ui| {
+                toggle(ui, l, &mut always);
+            });
+        });
+        match (self.s.p2p_always, always) {
+            // iroh is an outside service: the person has to agree to it first.
+            (false, true) => self.consent = Some(Consent::Listen { always: true }),
+            // Auto-P2P itself then ends with the session, as it always did.
+            (true, false) => self.s.p2p_always = false,
+            _ => {}
+        }
+        let starts = self.s.autostart || !crate::platform::autostart_supported();
+        if self.s.p2p_always && !(starts && self.s.tray) {
+            ui.add_space(8.0);
+            label(ui, tr.code_always_runs, regular(12.5), l.pal.warn);
+            ui.add_space(2.0);
+            if link(ui, l, tr.code_always_runs_fix, None, l.pal.accent).clicked() {
+                self.s.tray = true;
+                if !starts {
+                    self.set_autostart(true);
+                }
+            }
+        }
+    }
+
+    /// The computers that connected before, and which of them come in
+    /// without a question.
+    fn settings_computers(&mut self, ui: &mut Ui, l: &Look) {
+        let Some(book) = self.backend.computers.clone() else { return };
+        let tr = self.tr();
+        let permanent = self.s.permanent.is_some();
+        label(ui, tr.computers, regular(14.5), l.pal.text);
+        ui.add_space(3.0);
+        label(ui, tr.computers_desc, regular(12.5), l.pal.text2);
+        if !self.backend.hosting() {
+            ui.add_space(4.0);
+            label(ui, tr.computers_not_service, regular(12.5), l.pal.text2);
+        }
+        let list = book.list();
+        if list.is_empty() || !permanent {
+            ui.add_space(6.0);
+            let (text, ink) = if permanent { (tr.computers_empty, l.pal.text3) } else { (tr.computers_need_password, l.pal.warn) };
+            label(ui, text, regular(12.5), ink);
+        }
+        if !list.is_empty() {
+            ui.add_space(8.0);
+            let height = list.len() as f32 * COMPUTER_ROW;
+            egui::ScrollArea::vertical().id_salt("computers").max_height(height.min(5.5 * COMPUTER_ROW)).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for computer in &list {
+                    self.computer_row(ui, l, computer, permanent);
+                }
+            });
+        }
+        if let Some(code) = &self.own_code {
+            ui.add_space(8.0);
+            label(ui, &tr.own_code.replace("{}", code), regular(12.5), l.pal.text3);
+        }
+    }
+
+    fn computer_row(&mut self, ui: &mut Ui, l: &Look, computer: &Known, permanent: bool) {
+        let tr = self.tr();
+        let code = card_code(&computer.key);
+        let title = if computer.name.is_empty() { &code } else { &computer.name };
+        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), COMPUTER_ROW), Sense::hover());
+
+        let mut right = ui.new_child(UiBuilder::new().id_salt(computer.key).max_rect(row).layout(Layout::right_to_left(Align::Center)));
+        let forget = icon_button(&mut right, l, icon::X, 28.0, tr.recent_remove, false).clicked();
+        let turn = if computer.trusted {
+            glass_button(&mut right, l, None, tr.revoke_phone, Tone::Danger).clicked()
+        } else {
+            right.add_enabled_ui(permanent, |ui| glass_button(ui, l, None, tr.allow_always, Tone::Normal).clicked()).inner
+        };
+
+        // The name is as long as its owner likes: it gives way to the buttons.
+        let left = row.left() + 26.0;
+        let line = |text: &str, font: egui::FontId, ink: Color32| {
+            let mut job = LayoutJob::simple_singleline(text.to_owned(), font, ink);
+            let max_width = (right.min_rect().left() - left - 10.0).max(40.0);
+            job.wrap = egui::text::TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            ui.fonts(|f| f.layout_job(job))
+        };
+        let open = computer.trusted && permanent;
+        let state = if open { tr.computer_trusted } else { tr.computer_asks };
+        let name = line(title, semibold(14.0), l.pal.text);
+        let below = line(&format!("{code}  ·  {state}"), regular(12.0), if open { l.pal.ok } else { l.pal.text3 });
+        let (glyph, tint) = if open { (icon::SHIELD_CHECK, l.pal.ok) } else { (icon::MONITOR, l.pal.text3) };
+        ui.painter().text(pos2(row.left() + 9.0, row.center().y), Align2::CENTER_CENTER, glyph, icons(18.0), tint);
+        ui.painter().galley(pos2(left, row.center().y - 1.0 - name.size().y), name, l.pal.text);
+        ui.painter().galley(pos2(left, row.center().y + 2.0), below, l.pal.text3);
+        let when = when_text(tr, computer.last, crate::platform::local_offset_minutes(), crate::config::now());
+        let from = if computer.from.is_empty() { tr.via_server } else { &computer.from };
+        resp.on_hover_text(format!("{title}\n{when}, {from}"));
+
+        // Somebody may have come in since this frame began.
+        if !(forget || turn) || !self.backend.can_manage_devices() {
+            return;
+        }
+        let gives = turn && !computer.trusted;
+        let done = if gives { self.backend.trust_computer(computer) } else { self.backend.host.revoke_computer(&computer.key, forget) };
+        let who = if computer.name.is_empty() { code } else { format!("«{}» ({code})", computer.name) };
+        let (kind, text) = match (done, gives) {
+            (false, _) => (NoticeKind::Bad, tr.computer_failed),
+            (true, true) => (NoticeKind::Info, tr.computer_allowed),
+            // Struck off without having had access: nothing worth a word.
+            (true, false) if !computer.trusted => return,
+            (true, false) => (NoticeKind::Info, tr.computer_revoked),
+        };
+        self.say(kind, text.replace("{}", &who));
+        ui.ctx().request_repaint();
     }
 
     fn settings_phones(&mut self, ui: &mut Ui, l: &Look) {
@@ -1054,7 +1234,7 @@ impl App {
             ui.painter().text(pos2(row.left() + 9.0, row.center().y), Align2::CENTER_CENTER, icon::SHIELD_CHECK, icons(18.0), l.pal.ok);
             ui.painter().text(pos2(row.left() + 25.0, row.center().y), Align2::LEFT_CENTER, &code, semibold(14.0), l.pal.text);
             let mut right = ui.new_child(UiBuilder::new().id_salt(("phone", key)).max_rect(row).layout(Layout::right_to_left(Align::Center)));
-            if glass_button(&mut right, l, None, tr.revoke_phone, Tone::Danger).clicked() && self.backend.can_manage_phones() {
+            if glass_button(&mut right, l, None, tr.revoke_phone, Tone::Danger).clicked() && self.backend.can_manage_devices() {
                 if self.backend.host.revoke_device(&key) {
                     self.say(NoticeKind::Info, tr.phone_revoked.replace("{}", &code));
                 } else {
@@ -1093,6 +1273,7 @@ impl App {
                     Kind::Ended => (icon::SIGN_OUT, l.pal.text3),
                     Kind::Wrong | Kind::Locked => (icon::WARNING, l.pal.bad),
                     Kind::Declined => (icon::PROHIBIT, l.pal.text3),
+                    Kind::Trusted => (icon::SHIELD_CHECK, l.pal.ok),
                     Kind::Rotated => (icon::ARROWS_CLOCKWISE, l.pal.text3),
                     Kind::FileIn => (icon::ARROW_DOWN, l.pal.text3),
                     Kind::FileOut => (icon::ARROW_UP, l.pal.warn),
@@ -1504,7 +1685,7 @@ fn news_line(tr: &Tr, news: &News) -> String {
 }
 
 /// Who it was: the name the computer gave itself and where it called from.
-fn who_text(tr: &Tr, e: &Entry) -> String {
+pub(crate) fn who_text(tr: &Tr, e: &Entry) -> String {
     let from = match (e.from.is_empty(), e.via_server) {
         (true, _) => tr.via_server.to_string(),
         (false, true) => format!("{}, {}", e.from, tr.via_server),
@@ -1558,6 +1739,7 @@ pub fn journal_line(tr: &Tr, e: &Entry) -> String {
         Kind::FileOut => tr.j_file_out.replace("{}", &e.name),
         Kind::Wrong => tr.j_wrong.replace("{}", &who_text(tr, e)),
         Kind::Declined => tr.j_declined.replace("{}", &who_text(tr, e)),
+        Kind::Trusted => tr.j_trusted.replace("{}", &who_text(tr, e)),
         Kind::Locked => tr.j_locked.replace("{}", &duration_text(tr, e.secs)),
         Kind::Rotated => tr.j_rotated.to_string(),
     }

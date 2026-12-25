@@ -4,6 +4,7 @@ pub mod client;
 pub mod code;
 pub mod codec;
 pub mod crypto;
+pub mod devices;
 pub mod files;
 pub mod hostsvc;
 #[cfg(feature = "internet")]

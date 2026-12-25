@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use vitro_core::code;
-use vitro_core::crypto::random_bytes;
+use vitro_core::crypto::{random_bytes, DeviceKey};
 use vitro_core::hostsvc::Access;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +62,9 @@ pub struct Recent {
     /// Windows for this user account. Empty otherwise.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub password: String,
+    /// The person allowed the relay for this code once and for all.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub relay: bool,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -93,9 +96,16 @@ pub struct Settings {
     pub window_p2p: bool,
     /// Controls the interactive host independently of outgoing calls.
     pub accept_incoming: bool,
+    /// The permanent code: Auto-P2P stays on after a session and comes back
+    /// with the program, so that its code never changes. An explicit choice
+    /// of its own, not derived from anything an earlier version kept.
+    pub p2p_always: bool,
     pub internet_region: Option<usize>,
     /// Independent secret protected by Windows for this user.
     pub internet_identity: String,
+    /// The key by which the computers that this one connects to know it.
+    /// Another secret protected in the same way.
+    pub device_key: String,
     pub theme: Theme,
     pub lang: Lang,
     pub member_name: String,
@@ -156,8 +166,10 @@ impl Default for Settings {
             vitro_direct: false,
             window_p2p: false,
             accept_incoming: true,
+            p2p_always: false,
             internet_region: None,
             internet_identity: String::new(),
+            device_key: String::new(),
             theme: Theme::Dark,
             lang: Lang::Ru,
             member_name: String::new(),
@@ -210,6 +222,11 @@ pub fn unhex_vec(s: &str) -> Option<Vec<u8>> {
         return None;
     }
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()).collect()
+}
+
+/// A secret of 32 bytes that Windows protects for this user.
+fn kept_secret(kept: &str) -> Option<[u8; 32]> {
+    crate::platform::unprotect(Some(kept).filter(|k| !k.is_empty())?).and_then(|s| unhex::<32>(&s))
 }
 
 /// Seconds since 1970.
@@ -309,7 +326,7 @@ impl Settings {
         if standalone {
             self.accepts_p2p()
         } else {
-            self.auto_p2p && (self.window_p2p || room)
+            self.auto_p2p && (self.window_p2p || self.p2p_always || room)
         }
     }
 
@@ -322,14 +339,23 @@ impl Settings {
     }
 
     pub fn endpoint_identity(&mut self) -> [u8; 32] {
-        if !self.internet_identity.is_empty() {
-            if let Some(key) = crate::platform::unprotect(&self.internet_identity).and_then(|s| unhex::<32>(&s)) {
-                return key;
-            }
+        if let Some(key) = kept_secret(&self.internet_identity) {
+            return key;
         }
         let key = random_bytes::<32>();
         self.internet_identity = crate::platform::protect(&hex(&key)).unwrap_or_default();
         key
+    }
+
+    /// The key by which other computers know this one. `None` where it could
+    /// not be kept: a new key every time would only fill their lists.
+    pub fn device_key(&mut self) -> Option<DeviceKey> {
+        if let Some(seed) = kept_secret(&self.device_key) {
+            return Some(DeviceKey::from_seed(&seed));
+        }
+        let seed = random_bytes::<32>();
+        self.device_key = crate::platform::protect(&hex(&seed))?;
+        Some(DeviceKey::from_seed(&seed))
     }
 
     pub fn permanent_access(&self) -> Option<Access> {
@@ -345,11 +371,11 @@ impl Settings {
         self.stun = false;
         // A legacy P2P-only receiver did not opt in to publishing a TCP
         // listener. Keep reception off until its owner chooses a route.
-        if self.auto_p2p && !self.vitro_direct {
+        if self.auto_p2p && !self.vitro_direct && !self.p2p_always {
             self.accept_incoming = false;
         }
-        self.auto_p2p = false;
-        self.window_p2p = false;
+        self.auto_p2p = self.p2p_always && self.accept_incoming;
+        self.window_p2p = self.auto_p2p;
         if self.id.len() != 9 || !self.id.bytes().all(|b| b.is_ascii_digit()) {
             self.id = code::new_id();
         }
@@ -388,7 +414,7 @@ impl Settings {
     /// (an address that moved), so it gives way, and what was kept for it
     /// (a password, if any) moves over.
     pub fn remember(&mut self, code: &str, name: &str) {
-        let mut entry = Recent { code: code.to_string(), name: name.to_string(), last: now(), password: String::new() };
+        let mut entry = Recent { code: code.to_string(), name: name.to_string(), last: now(), ..Default::default() };
         // Two Internet peers can pick identical Windows computer names.
         // Never move a saved password between such entries by display name.
         let internet = |s: &str| {
@@ -401,6 +427,7 @@ impl Settings {
         let same = |r: &Recent| r.code == code || (!name.is_empty() && r.name == name && !internet(code) && !internet(&r.code));
         if let Some(old) = self.recent.iter().find(|r| same(r)) {
             entry.password = old.password.clone();
+            entry.relay = old.relay && old.code == code;
             if entry.name.is_empty() {
                 entry.name = old.name.clone();
             }
@@ -531,6 +558,62 @@ mod tests {
     }
 
     #[test]
+    fn a_permanent_code_comes_back_by_its_own_switch_only() {
+        let restarted = |s: &Settings| {
+            let mut back: Settings = serde_json::from_str(&serde_json::to_string(s).unwrap()).unwrap();
+            back.sanitize();
+            back
+        };
+        // With a door of its own and beside the Windows service.
+        let doors = [true, false];
+        let mut s = Settings { auto_p2p: true, p2p_always: true, ..Default::default() };
+        let back = restarted(&s);
+        assert!(doors.iter().all(|&own| s.window_receives_p2p(own, false) && back.window_receives_p2p(own, false)));
+        assert!(!back.accepts_tcp(), "no second way in is opened along with it");
+        // Reception as a whole is off: nothing listens, but the choice stays.
+        s.accept_incoming = false;
+        s.auto_p2p = false;
+        let back = restarted(&s);
+        assert!(back.p2p_always && !back.accepts_tcp());
+        assert!(doors.iter().all(|&own| !back.window_receives_p2p(own, false)));
+        // What an earlier version kept about Auto-P2P does not switch it on.
+        let mut legacy: Settings = serde_json::from_str(r#"{"auto_p2p":true,"vitro_direct":true}"#).unwrap();
+        legacy.sanitize();
+        assert!(!legacy.p2p_always && doors.iter().all(|&own| !legacy.window_receives_p2p(own, false)));
+    }
+
+    #[test]
+    fn this_computer_has_a_key_of_its_own_that_only_it_can_read() {
+        let mut s = Settings::default();
+        let key = s.device_key().map(|k| k.public());
+        assert_eq!(key.is_some(), crate::platform::can_protect(), "a key that cannot be kept is not shown to anybody");
+        if key.is_none() {
+            return;
+        }
+        assert_ne!(s.device_key, s.internet_identity);
+        assert_ne!(key, Some(DeviceKey::from_seed(&s.endpoint_identity()).public()), "the code and the key have nothing in common");
+        let mut back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.device_key().map(|k| k.public()), key);
+        back.device_key = "corrupt".into();
+        assert_ne!(back.device_key().map(|k| k.public()), key);
+    }
+
+    #[test]
+    fn a_relay_allowed_for_good_belongs_to_one_code() {
+        let mut s = Settings::default();
+        s.remember("123456789012", "PC");
+        assert!(!s.recent[0].relay);
+        s.recent[0].relay = true;
+        s.remember("123456789012", "NEW NAME");
+        assert!(s.recent[0].relay, "the same computer once more");
+        s.remember("210987654321", "NEW NAME");
+        assert!(!s.recent[0].relay && s.recent[1].relay);
+        s.forget("123456789012");
+        s.remember("123456789012", "PC");
+        assert!(!s.recent[0].relay, "struck off the list, it has to be asked about again");
+    }
+
+    #[test]
     fn a_name_is_not_enough_to_inherit_a_saved_internet_password() {
         let mut s = Settings::default();
         let code = code::internet_code("12.34.56.78:47047".parse().unwrap());
@@ -631,7 +714,7 @@ mod tests {
         let a = s.permanent_access().expect("the password is still set");
         assert!(a == Access::from_master(salt, 100_000, &old), "and it is the same password");
         assert!(s.old_password_notice, "the person is told what that means");
-        assert_eq!(s.recent, [Recent { code: "987654321".into(), name: "pc".into(), last: 0, password: String::new() }]);
+        assert_eq!(s.recent, [Recent { code: "987654321".into(), name: "pc".into(), ..Default::default() }]);
         store.save(&s);
         let text = std::fs::read_to_string(dir.join("config.json")).unwrap();
         assert!(!text.contains(&hex(&old)) && !text.contains("secret"), "the value that was enough to connect is gone from the file");

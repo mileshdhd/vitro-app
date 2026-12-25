@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use vitro_core::audio::PlayBuffer;
 use vitro_core::files::{self, Home};
+use vitro_core::hostsvc::Question;
 use vitro_core::msg::{FEAT_AUDIO, FEAT_FILES, FEAT_SERVICE};
 use vitro_core::session::{AudioSource, ClipboardPort, InputSink, Platform, ScreenSource};
 
@@ -199,7 +200,8 @@ pub fn show_own_window() {
     win::misc::show_window_of(std::process::id());
 }
 
-/// The native status strip. Device approvals have a separate explanation line.
+/// The native status strip. A question about a device that showed its code
+/// has a second line: what the answers mean.
 #[derive(Clone, PartialEq)]
 pub struct Sign {
     pub text: String,
@@ -213,18 +215,27 @@ pub enum SignAct {
     /// Let the asking computer in. The number is that of the request the
     /// button was shown for, so that the answer goes to that one only.
     Allow(u64),
-    /// Allow this device to connect again with the permanent password.
+    /// Let this device in, now and from then on: it still needs the
+    /// permanent password, but nobody is asked any more.
     Trust(u64),
     Decline(u64),
 }
 
 impl SignAct {
-    pub(crate) fn approval(tr: &crate::i18n::Tr, id: u64, from: &str) -> (&'static str, Self) {
-        if from.starts_with("device:") {
-            (tr.trust_phone, Self::Trust(id))
+    /// The answers to a question, with the words on their buttons. "Always"
+    /// is among them only where the core takes it for an answer.
+    pub(crate) fn answers(tr: &crate::i18n::Tr, q: &Question) -> Vec<(&'static str, Self)> {
+        let mut list = Vec::new();
+        if q.is_phone() {
+            list.push((tr.trust_phone, Self::Trust(q.id)));
         } else {
-            (tr.allow, Self::Allow(id))
+            list.push((tr.allow, Self::Allow(q.id)));
+            if q.lasting {
+                list.push((tr.allow_always, Self::Trust(q.id)));
+            }
         }
+        list.push((tr.decline, Self::Decline(q.id)));
+        list
     }
 }
 

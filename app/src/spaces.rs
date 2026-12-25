@@ -681,7 +681,7 @@ impl App {
             {
                 space.access = Some(access);
             }
-            self.internet = None;
+            self.backend.go_offline();
             space.method = match self.method() {
                 Method::Service | Method::Relay => Method::Lan,
                 m => m,
@@ -989,7 +989,6 @@ impl App {
             // Stop accepting new connections before the room password is retired.
             space.local_room = None;
             space.room_net = None;
-            self.internet = None;
             self.backend.host.stop_room();
             self.finish_relay();
             self.relay_dismissed = false;

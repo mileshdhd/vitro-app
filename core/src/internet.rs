@@ -52,6 +52,17 @@ fn number(id: EndpointId, region: usize) -> String {
     format!("{body}{}", crate::code::luhn_digit(&digits))
 }
 
+/// The region that a valid code names.
+fn region_in(code: &str) -> usize {
+    (code.as_bytes()[0] - b'1') as usize
+}
+
+/// Where a listener tries next after it lost its region or could not reach
+/// it: `last` is the region of its code.
+fn next_region(last: Option<usize>, pinned: bool) -> Option<usize> {
+    last.filter(|_| pinned)
+}
+
 // A well-known public mailbox for the number. This is a naming convention,
 // not a credential. It has no private data and cannot speak desktop ALPN.
 fn mailbox(code: &str) -> SecretKey {
@@ -74,6 +85,8 @@ pub struct Dialer(Endpoint);
 struct State {
     status: Status,
     dialer: Option<Dialer>,
+    /// The region of the last code that worked.
+    region: Option<usize>,
 }
 
 // A numeric mailbox advertises a single endpoint with one protocol. A
@@ -118,9 +131,15 @@ impl Destination {
 struct Listener {
     destination: Destination,
     stop: AtomicBool,
+    /// The code must stay the same: see `Internet::keep_code`.
+    pinned: AtomicBool,
 }
 
 impl Listener {
+    fn new(destination: Destination) -> Arc<Self> {
+        Arc::new(Self { destination, stop: AtomicBool::new(false), pinned: AtomicBool::new(false) })
+    }
+
     fn active(&self) -> bool {
         if self.stop.load(Ordering::SeqCst) {
             return false;
@@ -213,44 +232,57 @@ impl Internet {
     }
 
     fn spawn(identity: [u8; 32], preferred: Option<usize>, destination: Destination, notify: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let listener = Arc::new(Listener { destination, stop: AtomicBool::new(false) });
-        let state = Arc::new(Mutex::new(State { status: Status::Waiting, dialer: None }));
+        let listener = Listener::new(destination);
+        let preferred = preferred.filter(|&n| n < regions().len());
+        let state = Arc::new(Mutex::new(State { status: Status::Waiting, dialer: None, region: preferred }));
         let (live, shared) = (listener.clone(), state.clone());
         let task = runtime().spawn(async move {
-            if !live.active() {
-                return;
-            }
             let update = |new, ep: Option<&Endpoint>| {
                 let mut old = shared.lock().unwrap();
                 if new != old.status {
+                    if let Status::Ready(code) = &new {
+                        old.region = Some(region_in(code));
+                    }
                     old.status = new;
                     old.dialer = ep.cloned().map(Dialer);
                     drop(old);
                     notify();
                 }
             };
-            // Try the last successful region first, then fall back to a fresh
-            // relay selection if that region can no longer be reached.
-            if let Some(region) = preferred.filter(|&n| n < regions().len()) {
-                let _ = listen(&identity, Some(region), &live, &update).await;
-                update(Status::Waiting, None);
+            if !live.active() {
+                return;
             }
+            // The last region that worked comes first.
+            let mut region = preferred;
             while live.active() {
-                let _ = listen(&identity, None, &live, &update).await;
-                update(Status::Offline, None);
-                if !live.active() {
-                    return;
+                let _ = listen(&identity, region, &live, &update).await;
+                let before = region;
+                region = next_region(shared.lock().unwrap().region, live.pinned.load(Ordering::SeqCst));
+                if before.is_some() && region.is_none() {
+                    update(Status::Waiting, None);
+                    continue;
                 }
-                tokio::time::sleep(Duration::from_secs(4)).await;
+                update(Status::Offline, None);
+                if live.active() {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                }
             }
             update(Status::Offline, None);
         });
         Self { listener, state, task }
     }
 
+    /// With `on` the code stays the same whatever happens: after a break the
+    /// listener comes back in the region of the code and never moves to
+    /// another one, since those who have the code would not find it there.
+    /// Otherwise it looks for the nearest region again.
+    pub fn keep_code(&self, on: bool) {
+        self.listener.pinned.store(on, Ordering::SeqCst);
+    }
+
     pub fn connected_region(&self) -> Option<usize> {
         match self.status() {
-            Status::Ready(code) => Some((code.as_bytes()[0] - b'1') as usize),
+            Status::Ready(code) => Some(region_in(&code)),
             _ => None,
         }
     }
@@ -410,7 +442,7 @@ async fn call(ep: Endpoint, code: &str, alpn: &[u8]) -> io::Result<Peer> {
     let Ok(crate::code::Target::Internet(canonical)) = crate::code::parse_target(code) else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
-    let region = (canonical.as_bytes()[0] - b'1') as usize;
+    let region = region_in(&canonical);
     let id = resolve(&ep, &canonical, region).await?;
     let addr = EndpointAddr::new(id).with_relay_url(regions()[region].clone());
     let conn = ep.connect(addr, alpn).await.map_err(io::Error::other)?;
@@ -632,7 +664,7 @@ mod tests {
 
     #[test]
     fn vpn_acceptance_is_separate_and_bounded() {
-        let listener = Arc::new(Listener { destination: Destination::vpn(Arc::new(|_| {})), stop: AtomicBool::new(false) });
+        let listener = Listener::new(Destination::vpn(Arc::new(|_| {})));
         assert_ne!(listener.destination.alpn(), ALPN);
         assert_ne!(listener.destination.alpn(), DIRECTORY);
         let mut pending: Vec<_> = (0..10).map(|_| listener.reserve().unwrap()).collect();
@@ -681,5 +713,17 @@ mod tests {
         }
         assert!(parse_target("000 000 000 000").is_err());
         assert!(parse_target("vitro:old").is_err());
+    }
+
+    #[test]
+    fn a_code_that_is_kept_stays_in_its_region() {
+        let id = SecretKey::from_bytes(&crate::crypto::random_bytes()).public();
+        for r in 0..regions().len() {
+            assert_eq!(region_in(&number(id, r)), r);
+            assert_eq!(next_region(Some(r), true), Some(r));
+            // Otherwise the nearest one is looked for again.
+            assert_eq!(next_region(Some(r), false), None);
+        }
+        assert_eq!(next_region(None, true), None, "there is no code to keep yet");
     }
 }

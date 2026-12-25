@@ -44,8 +44,9 @@ fn networks(port6: Option<u16>) -> (Vec<Adapter>, Vec<SocketAddrV6>, Option<reac
             Network::Other
         };
         if let Some(port) = port6.filter(|_| kind == Network::Physical) {
-            for ip in nic.ipv6_addrs().into_iter().filter(|ip| reach::global_ipv6(*ip)) {
-                globals.push(SocketAddrV6::new(ip, port, 0, 0));
+            for (i, ip) in nic.ipv6_addrs().into_iter().enumerate().filter(|(_, ip)| reach::global_ipv6(*ip)) {
+                let passing = nic.ipv6_addr_flags.get(i).is_some_and(|flags| flags.temporary);
+                globals.push((passing, SocketAddrV6::new(ip, port, 0, 0)));
             }
         }
         let router = nic.gateway.as_ref().and_then(|g| g.ipv4.iter().copied().find(|ip| !ip.is_unspecified()));
@@ -60,7 +61,10 @@ fn networks(port6: Option<u16>) -> (Vec<Adapter>, Vec<SocketAddrV6>, Option<reac
     }
     all.sort_unstable();
     all.dedup();
+    // Windows gives itself a new temporary address every day. A code made of
+    // one would be good for a day only, so the lasting address comes first.
     globals.sort_unstable();
+    let mut globals: Vec<_> = globals.into_iter().map(|(_, address)| address).collect();
     globals.dedup();
     paths.sort_by_key(|p| (preferred != Some(p.local), p.router.is_none(), p.local));
     (all, globals, paths.first().copied())

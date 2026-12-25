@@ -17,11 +17,12 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use vitro_core::client::{self, ConnectError, ServerSettings};
+use vitro_core::client::{self, ConnectError, Introduction, ServerSettings};
 use vitro_core::code::{self, Target};
-use vitro_core::crypto::HsError;
+use vitro_core::crypto::{DeviceKey, HsError};
+use vitro_core::devices::card_code;
 use vitro_core::hostsvc::HostEvent;
-use vitro_core::internet::{Internet, Status as InternetStatus};
+use vitro_core::internet::Status as InternetStatus;
 use vitro_core::msg::{Msg, BYE_ERROR, BYE_HOST_STOPPED};
 use vitro_core::reach::Reach;
 use vitro_core::session::{Conn, ViewerSession};
@@ -61,6 +62,16 @@ pub struct Attempt {
     remember: bool,
     /// The password came from the list of recent computers.
     saved: bool,
+    /// The person does not want to be asked about the relay for this code again.
+    relay: bool,
+}
+
+/// What the person said about the relay for a connection.
+#[derive(Clone, Copy, PartialEq)]
+enum Relay {
+    NotAsked,
+    Once,
+    Always,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,7 +87,6 @@ pub struct Notice {
 }
 
 pub struct App {
-    pub internet: Option<Internet>,
     // Only needed alongside an installed Windows service. A standalone
     // window already owns its listeners in Backend.
     direct_window: Option<Service>,
@@ -86,6 +96,10 @@ pub struct App {
     service_key: NetKey,
     pending_key: Option<(NetKey, Instant)>,
     pub my_name: String,
+    /// The key by which other computers know this one, and the code they
+    /// show for it.
+    device_key: Option<DeviceKey>,
+    pub own_code: Option<String>,
     pal: Pal,
     pal_at: f32,
     tex: Tex,
@@ -112,6 +126,8 @@ pub struct App {
     pub attempt: Option<Attempt>,
     outgoing_share: Option<client::Cancel>,
     pub notice: Option<Notice>,
+    /// The notice is an error that has not been shown yet.
+    pub show_error: bool,
     pub perm_input: String,
     pub perm_error: Option<Weak>,
     /// A password the program made up, on show until the person has it written down.
@@ -156,15 +172,20 @@ impl App {
         crate::log("window opened".into());
         let mut s = s;
         let told = std::mem::take(&mut s.old_password_notice);
+        // A key made just now is a change that the first frame saves.
+        let saved = s.clone();
+        let device_key = s.device_key();
 
         let mut app = App {
             direct_window: None,
-            saved: s.clone(),
+            saved,
             service_key: network_key(&s),
             pending_key: None,
             port_text: s.port.to_string(),
             pal_at: if s.theme == Theme::Dark { 1.0 } else { 0.0 },
             my_name: backend.my_name.clone(),
+            own_code: device_key.as_ref().map(|key| card_code(&key.public())),
+            device_key,
             s,
             backend,
             pal,
@@ -179,7 +200,6 @@ impl App {
             relay_dismissed: false,
             #[cfg(windows)]
             vpn_confirm: false,
-            internet: None,
             share_mode: 0,
             pass_input: String::new(),
             show_pass: false,
@@ -189,6 +209,7 @@ impl App {
             attempt: None,
             outgoing_share: None,
             notice: None,
+            show_error: false,
             perm_input: String::new(),
             perm_error: None,
             perm_generated: None,
@@ -227,6 +248,7 @@ impl App {
     }
 
     pub fn say(&mut self, kind: NoticeKind, text: String) {
+        self.show_error = kind == NoticeKind::Bad;
         self.notice = Some(Notice { kind, text });
     }
 
@@ -254,7 +276,7 @@ impl App {
         match target {
             Target::Dual(a, b) => self.is_self(&Target::Direct(*a)) || self.is_self(&Target::Direct6(*b)),
             Target::Direct6(a) => status.ipv6.contains(a) || (a.ip().is_loopback() && a.port() == port),
-            Target::Internet(code) => self.internet.as_ref().is_some_and(|i| i.status() == InternetStatus::Ready(code.clone())),
+            Target::Internet(code) => self.backend.online_status() == Some(InternetStatus::Ready(code.clone())),
             Target::Id(id) => *id == self.s.id,
             Target::Direct(addr) => {
                 matches!(status.reach,Some(Reach::Internet{addr:a,..}) if a==*addr) || (addr.port() == port && mine.contains(addr.ip()))
@@ -277,7 +299,7 @@ impl App {
     pub fn begin_connect(&mut self, ctx: &Context) {
         let password = self.pass_input.clone();
         let remember = self.share_mode == 0 && self.remember_pass && platform::can_protect();
-        self.connect(ctx, password, remember, false, false);
+        self.connect(ctx, password, remember, false, Relay::NotAsked);
     }
 
     /// Connects to a computer from the recent ones. Without a kept password
@@ -288,7 +310,7 @@ impl App {
         self.connect_error = None;
         let kept = self.s.recent.iter().find(|r| r.code == code).map(|r| r.password.clone()).unwrap_or_default();
         match platform::unprotect(&kept).filter(|p| !p.is_empty()) {
-            Some(password) => self.connect(ctx, password, false, true, false),
+            Some(password) => self.connect(ctx, password, false, true, Relay::NotAsked),
             None => {
                 if !kept.is_empty() {
                     // Kept by another user account or on another computer: of no use here.
@@ -314,7 +336,7 @@ impl App {
         }
     }
 
-    fn connect(&mut self, ctx: &Context, password: String, remember: bool, saved: bool, approved: bool) {
+    fn connect(&mut self, ctx: &Context, password: String, remember: bool, saved: bool, relay: Relay) {
         if self.attempt.is_some() || self.consent.is_some() {
             return;
         }
@@ -334,9 +356,12 @@ impl App {
         }
         let online = matches!(target, Target::Internet(_));
         // A code of iroh is the only thing that brings up the question about
-        // the relay here: the person typed such a code themselves.
-        if online && !approved {
-            self.consent = Some(Consent::Dial { input: self.code_input.clone(), mode: self.share_mode, password, remember, saved });
+        // the relay here: the person typed such a code themselves. A computer
+        // they control may have been allowed it once and for all.
+        let known = self.share_mode == 0 && matches!(&target, Target::Internet(code) if self.s.recent.iter().any(|r| r.relay && r.code == *code));
+        if online && relay == Relay::NotAsked && !known {
+            let input = self.code_input.clone();
+            self.consent = Some(Consent::Dial { input, mode: self.share_mode, password, remember, saved, always: false });
             return;
         }
         if !online && self.method() == Method::Direct && !crate::direct::literal(&target) {
@@ -387,14 +412,18 @@ impl App {
         let secret = password.clone();
         let cancel = client::Cancel::default();
         let worker = cancel.clone();
-        let dialer = if matches!(target, Target::Internet(_)) { self.internet.as_ref().and_then(Internet::dialer) } else { None };
+        let dialer = if online { self.backend.dialer() } else { None };
+        let (key, my_name) = (self.device_key.clone(), self.my_name.clone());
         std::thread::spawn(move || {
             // Resolve once, on the same thread that will open the socket.
-            let result = match &target {
-                _ if room => client::join_room_cancellable(&target, &secret, &name, dialer, &worker),
-                Target::Internet(code) => client::connect_p2p_cancellable(code, &secret, share, dialer, &worker),
-                _ if share => client::offer_screen_cancellable(&target, &secret, &worker),
-                _ => client::connect_cancellable(&target, &secret, &server, &worker),
+            let result = if room {
+                client::join_room_cancellable(&target, &secret, &name, dialer, &worker)
+            } else if share {
+                client::offer_screen_cancellable(&target, &secret, dialer, &worker)
+            } else {
+                // The other computer can recognize this one the next time.
+                let me = key.as_ref().map(|key| Introduction { key, name: &my_name });
+                client::connect_cancellable(&target, &secret, &server, dialer, me, &worker)
             };
             if let Err(e) = &result {
                 crate::log(format!("connecting failed: {e:?}"));
@@ -402,10 +431,11 @@ impl App {
             let _ = tx.send(result);
             repaint.request_repaint();
         });
-        self.attempt = Some(Attempt { cancel, room, rx, code, password, remember, saved, share });
+        self.attempt = Some(Attempt { cancel, room, rx, code, password, remember, saved, share, relay: relay == Relay::Always });
     }
 
-    fn start_session(&mut self, ctx: &Context, conn: Conn, code: String, password: Option<String>) {
+    /// `relay`: the relay is allowed for this code from now on.
+    fn start_session(&mut self, ctx: &Context, conn: Conn, code: String, password: Option<String>, relay: bool) {
         let repaint = ctx.clone();
         let v = ViewerSession::start(conn, self.my_name.clone(), platform::downloads_dir(), Arc::new(move || repaint.request_repaint()));
         v.send(Msg::Settings { quality: self.s.quality, fps: self.s.fps });
@@ -414,6 +444,7 @@ impl App {
         let clipboard = if self.s.clipboard { platform::open_clipboard() } else { None };
         let mut session = Session::new(v, code, clipboard, ctx.clone());
         session.keep_password = password;
+        session.keep_relay = relay;
         self.session = Some(session);
         self.pass_input.clear();
         self.show_pass = false;
@@ -436,29 +467,31 @@ impl App {
     }
 
     fn consent_dialog(&mut self, ctx: &Context) {
-        let Some(intent) = &self.consent else {
+        let Some(mut intent) = self.consent.take() else {
             return;
         };
         if self.incoming() || self.backend.host.pending_ask().is_some() || self.session.is_some() {
-            self.consent = None;
             return;
         }
-        let Some(ok) = network_menu::confirm(ctx, &self.look(), self.s.lang, intent) else {
+        let Some(ok) = network_menu::confirm(ctx, &self.look(), self.s.lang, &mut intent) else {
+            self.consent = Some(intent);
             return;
         };
-        let intent = self.consent.take().unwrap();
         if !ok {
             self.relay_dismissed = true;
             return;
         }
         match intent {
-            Consent::Dial { input, mode, password, remember, saved }
+            Consent::Dial { input, mode, password, remember, saved, always }
                 if self.workspace.is_none() && self.code_input == input && self.share_mode == mode =>
             {
-                self.connect(ctx, password, remember, saved, true)
+                self.connect(ctx, password, remember, saved, if always { Relay::Always } else { Relay::Once })
             }
-            Consent::Listen if self.workspace.is_none() && self.can_change_reception() && self.service_ui.job.is_none() => {
+            Consent::Listen { always } if self.workspace.is_none() && self.can_change_reception() && self.service_ui.job.is_none() => {
                 self.s.window_p2p = !self.backend.hosting();
+                self.s.p2p_always = always;
+                // A code that is always there is one that lets people in.
+                self.s.accept_incoming |= always;
                 self.switch_network(self.s.accept_incoming, true, self.s.vitro_direct);
             }
             Consent::Room => self.enable_room_relay(),
@@ -469,13 +502,14 @@ impl App {
     }
 
     // Revoke independently of the UI lock on switches. A late event or
-    // service takeover must not leave a listener ready for a second visit.
+    // service takeover must not leave a listener ready for a second visit,
+    // unless its owner wants just that: a code that is always there.
     pub(crate) fn finish_relay(&mut self) {
         self.consent = None;
-        if !self.s.auto_p2p {
+        if !self.s.auto_p2p || self.s.p2p_always {
             return;
         }
-        self.internet = None;
+        self.backend.go_offline();
         self.s.auto_p2p = false;
         self.s.window_p2p = false;
         self.saved.auto_p2p = false;
@@ -484,6 +518,19 @@ impl App {
         self.backend.apply(&self.s);
         if self.backend.hosting() {
             self.backend.restart_service();
+        }
+    }
+
+    /// The person chose another way to be reached. That ends the permanent
+    /// code, too, and is said in so many words.
+    pub(crate) fn leave_relay(&mut self) {
+        self.give_up_code();
+        self.finish_relay();
+    }
+
+    fn give_up_code(&mut self) {
+        if std::mem::take(&mut self.s.p2p_always) {
+            self.say(NoticeKind::Info, self.tr().n_code_not_kept.to_owned());
         }
     }
 
@@ -521,6 +568,11 @@ impl App {
             return;
         }
         let restart = self.s.accepts_tcp() != (accept_incoming && !auto_p2p);
+        // Reception as a whole can pause: the code comes back with it.
+        if !auto_p2p && self.s.auto_p2p && accept_incoming == self.s.accept_incoming {
+            self.give_up_code();
+        }
+        self.saved.p2p_always = self.s.p2p_always;
         self.s.vitro_direct = direct;
         self.saved.vitro_direct = direct;
         self.direct_window = None;
@@ -532,7 +584,7 @@ impl App {
             self.saved.window_p2p = false;
         }
         self.backend.host.receive_offers(false);
-        self.internet = None;
+        self.backend.go_offline();
         self.route = None;
         self.copied = None;
         self.connect_error = None;
@@ -616,6 +668,7 @@ impl App {
             self.s.external_address = k.external_address;
             self.s.auto_p2p = k.auto_p2p;
             self.s.window_p2p = k.window_p2p;
+            self.s.p2p_always = k.p2p_always;
             self.s.vitro_direct = k.vitro_direct;
             self.s.accept_incoming = k.accept_incoming;
             self.share_mode = 0;
@@ -661,38 +714,17 @@ impl App {
             self.finish_relay();
             if self.workspace.is_some() {
                 self.workspace = None;
-                self.internet = None;
                 self.backend.host.stop_room();
                 self.backend.host.visiting_room(false);
                 self.say(NoticeKind::Warn, tr.team_ended.to_owned());
             }
-            if let Some((id, _)) = self.backend.host.pending_ask() {
-                self.backend.host.answer_ask(id, false);
-            }
-            if self.backend.host.active().is_some() {
-                self.backend.host.stop_session();
-            }
+            self.backend.give_way();
         }
         if !standalone && (self.s.vitro_direct || self.s.window_p2p || self.workspace.is_some()) {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        if self.s.window_receives_p2p(standalone, false) && self.workspace.is_none() && self.backend.host.room().is_none() && !service_busy {
-            if self.internet.is_none() {
-                let identity = self.s.endpoint_identity();
-                self.internet = Some(Internet::start_desktop(
-                    identity,
-                    self.s.internet_region,
-                    self.backend.host.clone(),
-                    self.backend.native.clone(),
-                    self.backend.notify(),
-                ));
-                self.route = None;
-            }
-            if let Some(region) = self.internet.as_ref().and_then(Internet::connected_region) {
-                self.s.internet_region = Some(region);
-            }
-        } else {
-            self.internet = None;
+        if self.backend.tend_online(&mut self.s, self.workspace.is_none() && !service_busy) {
+            self.route = None;
         }
 
         // A remote screen offer becomes a viewer session only in an idle
@@ -709,7 +741,7 @@ impl App {
         self.backend.host.receive_offers(idle);
         if idle {
             if let Some(conn) = self.backend.host.take_offer() {
-                self.start_session(ctx, conn, String::new(), None);
+                self.start_session(ctx, conn, String::new(), None, false);
             }
         }
 
@@ -780,7 +812,7 @@ impl App {
                             conn.closer.close();
                         }
                     } else {
-                        self.start_session(ctx, conn, attempt.code, attempt.remember.then_some(attempt.password));
+                        self.start_session(ctx, conn, attempt.code, attempt.remember.then_some(attempt.password), attempt.relay);
                     }
                 }
                 Ok(Err(e)) => {
@@ -826,6 +858,7 @@ impl App {
             if let Some(kept) = session.keep_password.take().and_then(|p| platform::protect(&p)) {
                 self.s.recent[0].password = kept;
             }
+            self.s.recent[0].relay |= session.keep_relay;
         }
         let Some(end) = end else {
             let name = if session.host_name.is_empty() { crate::home::pretty(&session.code) } else { session.host_name.clone() };
@@ -919,7 +952,9 @@ impl eframe::App for App {
             share.cancel();
         }
         self.workspace = None;
-        let internet = self.internet.take().is_some();
+        // A permanent code outlives the window, and so does the session of
+        // whoever came in with it.
+        let internet = self.backend.online_status().is_some() && !self.s.p2p_always;
         self.finish_relay();
         let direct = self.direct_window.take().is_some();
         self.backend.host.stop_room();
@@ -934,6 +969,7 @@ impl eframe::App for App {
             std::thread::sleep(Duration::from_millis(120));
         }
         self.backend.attach(None);
+        self.backend.apply(&self.s);
         self.backend.store.save(&self.s);
         crate::log("window closed".into());
     }

@@ -1,7 +1,8 @@
 //! The part of a computer that lets others in: checks the password, counts
 //! wrong attempts, allows one session at a time and runs it.
 use crate::code;
-use crate::crypto::{accept_mode, host_reject, HsError, Role, ST_BUSY, ST_LOCKED};
+use crate::crypto::{accept_mode, host_reject, Caller, HsError, Role, ST_BUSY, ST_LOCKED};
+use crate::devices::{unix_now, Book, Card, Key};
 use crate::msg::{Msg, BYE_ERROR};
 use crate::relay::{self, RelayError};
 use crate::session::{run_host_session, Conn, EndReason, HostOptions};
@@ -228,22 +229,52 @@ pub struct ActiveInfo {
     pub since: Instant,
 }
 
+/// A device that connected with a key of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KnownBy {
+    Phone([u8; 65]),
+    Computer(Key),
+}
+
 struct Active {
-    device: Option<[u8; 65]>,
+    device: Option<KnownBy>,
     info: ActiveInfo,
     stop: Arc<AtomicBool>,
 }
 
+/// A caller the person here is asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub id: u64,
+    /// The address the call came from. It may be empty for a call through
+    /// the rendezvous server. For anything else than a viewer there is a word
+    /// in front that says what: "room:", "screen:", "device:".
+    pub from: String,
+    /// The computer that calls, if it showed its card.
+    pub computer: Option<Card>,
+    /// "Always" is an answer, too: the computer comes in without a question
+    /// from then on.
+    pub lasting: bool,
+}
+
+impl Question {
+    /// A phone is taken in for good or not at all.
+    pub fn is_phone(&self) -> bool {
+        self.from.starts_with("device:")
+    }
+}
+
 struct Ask {
-    id: u64,
-    from: String,
-    reply: SyncSender<bool>,
+    question: Question,
+    reply: SyncSender<Answer>,
 }
 
 /// What came of asking the person here about a caller.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
     Yes,
+    /// Yes, and without a question from now on.
+    Always,
     /// The person said no, or did not answer in time.
     No,
     /// Nobody was asked: another question was on show, or a no was just said.
@@ -280,8 +311,10 @@ impl Drop for Place {
 /// Things the person at this computer may want to know about later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEvent {
-    /// The password was right and a session began.
+    /// The password was right and a session began. `peer` is the name of a
+    /// computer that showed its card, and empty for everybody else.
     Started {
+        peer: String,
         from: String,
         via_server: bool,
     },
@@ -315,6 +348,12 @@ pub enum HostEvent {
     },
     /// The one-time password was replaced after many wrong ones.
     Rotated,
+    /// The person here said "always" to a caller: this computer comes in
+    /// without a question from now on.
+    Trusted {
+        name: String,
+        from: String,
+    },
 }
 
 /// What a session reports while it runs.
@@ -345,8 +384,21 @@ struct DeviceAdmission {
     enroll: bool,
 }
 
+/// A device that proved its key, for the last look before its session.
+enum Visitor {
+    Phone(DeviceAdmission),
+    /// `always`: the person here has just said so.
+    Computer {
+        card: Card,
+        always: bool,
+    },
+}
+
 struct Door {
     devices: Option<Arc<dyn DeviceTrust>>,
+    /// The computers that connected before. Kept by the interactive desktop
+    /// only: the system helper has nobody to say "always".
+    book: Option<Arc<Book>>,
     access: Access,
     /// True while a permanent password is in force and the one-time one is not.
     permanent: bool,
@@ -402,6 +454,7 @@ impl HostState {
             visiting: AtomicBool::new(false),
             door: Mutex::new(Door {
                 devices: None,
+                book: None,
                 access: Access::from_password(&one_time),
                 permanent: false,
                 one_time,
@@ -481,14 +534,43 @@ impl HostState {
     /// Serialize revocation with final admission. Invalidate in-flight
     /// handshakes so a delayed approval cannot recreate a removed grant.
     pub fn revoke_device(&self, key: &[u8; 65]) -> bool {
+        self.revoke(KnownBy::Phone(*key), |door| door.devices.as_ref().is_some_and(|d| d.forget(key)))
+    }
+
+    fn revoke(&self, whose: KnownBy, forget: impl FnOnce(&Door) -> bool) -> bool {
         let active = self.active.lock().unwrap();
         let mut door = self.door.lock().unwrap();
-        let removed = door.devices.as_ref().is_some_and(|d| d.forget(key));
+        let removed = forget(&door);
         door.generation += 1;
-        if let Some(a) = active.as_ref().filter(|a| a.device.as_ref() == Some(key)) {
+        if let Some(a) = active.as_ref().filter(|a| a.device == Some(whose)) {
             a.stop.store(true, Ordering::SeqCst);
         }
         removed
+    }
+
+    /// From now on this computer remembers who connected, and its person may
+    /// let some of them in without a question.
+    pub fn enable_book(&self, book: Arc<Book>) {
+        if !self.refuse_own.load(Ordering::SeqCst) {
+            self.door.lock().unwrap().book = Some(book);
+        }
+    }
+
+    /// The person here says "always" about a computer from the list. It
+    /// counts along with a permanent password only. Refused while somebody
+    /// is connected: they could be the one who pressed the button.
+    pub fn trust_computer(&self, key: &Key) -> bool {
+        let active = self.active.lock().unwrap();
+        let door = self.door.lock().unwrap();
+        let free = active.is_none() && !self.visiting.load(Ordering::SeqCst);
+        free && door.permanent && door.book.as_ref().is_some_and(|b| b.trust(key))
+    }
+
+    /// Takes the "always" back and ends the session of this computer if it
+    /// is connected. With `forget` it goes from the list, too. False if that
+    /// could not be saved: it holds until the program ends.
+    pub fn revoke_computer(&self, key: &Key, forget: bool) -> bool {
+        self.revoke(KnownBy::Computer(*key), |door| door.book.as_ref().is_some_and(|b| if forget { b.forget(key) } else { b.distrust(key) }))
     }
 
     /// Puts a permanent password in force, or with `None` goes back to a
@@ -590,31 +672,42 @@ impl HostState {
         }
     }
 
-    /// The request that is waiting for a yes or no, if any: its number and
-    /// the address it came from. The address may be empty for a request that
-    /// came through the rendezvous server.
+    /// The request that is waiting for a yes or no, if any.
+    pub fn question(&self) -> Option<Question> {
+        self.ask.lock().unwrap().as_ref().map(|a| a.question.clone())
+    }
+
+    /// Its number and where it came from.
     pub fn pending_ask(&self) -> Option<(u64, String)> {
-        self.ask.lock().unwrap().as_ref().map(|a| (a.id, a.from.clone()))
+        self.question().map(|q| (q.id, q.from))
     }
 
     /// Answers the request with this number. An answer to a request that
     /// is no longer on show is dropped: the yes meant for one caller must
     /// not let in another who turned up a moment later.
     pub fn answer_ask(&self, id: u64, allow: bool) {
-        self.answer(id, allow, false);
+        self.answer(id, if allow { Answer::Yes } else { Answer::No });
     }
 
     /// Only the distinct, local "Trust" action can authorize future use.
     pub fn approve_device(&self, id: u64) {
         let active = self.active.lock().unwrap();
-        self.answer(id, active.is_none() && !self.visiting.load(Ordering::SeqCst), true);
+        let free = active.is_none() && !self.visiting.load(Ordering::SeqCst);
+        self.answer(id, if free { Answer::Always } else { Answer::No });
     }
 
-    fn answer(&self, id: u64, allow: bool, trust: bool) {
+    fn answer(&self, id: u64, answer: Answer) {
         let mut ask = self.ask.lock().unwrap();
-        if ask.as_ref().is_some_and(|a| a.id == id) {
+        if ask.as_ref().is_some_and(|a| a.question.id == id) {
             if let Some(a) = ask.take() {
-                let _ = a.reply.send(allow && (trust == a.from.starts_with("device:")));
+                // "Always" counts only where it was on offer, and a phone is
+                // not let in by a plain yes.
+                let fits = match answer {
+                    Answer::Yes => !a.question.is_phone(),
+                    Answer::Always => a.question.is_phone() || a.question.lasting,
+                    _ => true,
+                };
+                let _ = a.reply.send(if fits { answer } else { Answer::No });
             }
         }
     }
@@ -635,6 +728,12 @@ impl HostState {
     }
 
     fn confirm(&self, from: &str, internet: Option<&AtomicBool>) -> Answer {
+        self.confirm_caller(from, None, false, internet)
+    }
+
+    /// The same for a caller that may have shown its card, and with
+    /// `lasting` for one the person here may say "always" to.
+    fn confirm_caller(&self, from: &str, computer: Option<Card>, lasting: bool, internet: Option<&AtomicBool>) -> Answer {
         if internet.is_none() && !self.ask_before.load(Ordering::SeqCst) {
             return Answer::Yes;
         }
@@ -644,10 +743,11 @@ impl HostState {
         }
         let (tx, rx) = sync_channel(1);
         let id = self.next_ask.fetch_add(1, Ordering::SeqCst);
+        let question = Question { id, from: from.to_string(), computer, lasting };
         {
             // A viewer must never get to click Trust for a second connection.
             // Serialize showing the question with taking the desktop.
-            let active = from.starts_with("device:").then(|| self.active.lock().unwrap());
+            let active = (lasting || question.is_phone()).then(|| self.active.lock().unwrap());
             if active.as_ref().is_some_and(|a| a.is_some()) {
                 return Answer::NotAsked;
             }
@@ -655,37 +755,34 @@ impl HostState {
             if ask.is_some() {
                 return Answer::NotAsked; // one question at a time
             }
-            *ask = Some(Ask { id, from: from.to_string(), reply: tx });
+            *ask = Some(Ask { question, reply: tx });
         }
         (self.notify)();
         let until = Instant::now() + ASK_WAIT;
-        let ok = loop {
+        let answer = loop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() || cancelled(internet) {
-                break false;
+                break Answer::No;
             }
             let wait = if internet.is_some() { left.min(Duration::from_millis(150)) } else { left };
             match rx.recv_timeout(wait) {
-                Ok(yes) => break yes,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break false,
+                Ok(answer) => break answer,
+                // The question was withdrawn: somebody else came in.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Answer::NotAsked,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             }
         };
         {
             let mut ask = self.ask.lock().unwrap();
-            if ask.as_ref().is_some_and(|a| a.id == id) {
+            if ask.as_ref().is_some_and(|a| a.question.id == id) {
                 *ask = None;
             }
         }
-        if !ok && !cancelled(internet) {
+        if answer == Answer::No && !cancelled(internet) {
             *self.declined.lock().unwrap() = Some(Instant::now());
         }
         (self.notify)();
-        if ok {
-            Answer::Yes
-        } else {
-            Answer::No
-        }
+        answer
     }
 
     /// Takes a place for a caller, if there is one left.
@@ -818,7 +915,7 @@ pub(crate) fn serve_stream(
         Entry::Locked => return reject(&mut stream, ST_LOCKED),
         Entry::Busy => return reject(&mut stream, ST_BUSY),
     }
-    let (hosted, access, generation) = {
+    let (hosted, access, generation, book) = {
         let hosted = st.hosted.lock().unwrap();
         let wrong_scope = match scope {
             ListenerScope::Any => false,
@@ -832,7 +929,7 @@ pub(crate) fn serve_stream(
         }
         let door = st.door.lock().unwrap();
         let access = hosted.as_ref().map_or_else(|| door.access.clone(), |h| h.access.clone());
-        (hosted.clone(), access, door.generation)
+        (hosted.clone(), access, door.generation, door.book.clone().filter(|_| hosted.is_none()))
     };
     let from_text = if from.is_unspecified() && attended {
         "Vitro P2P".to_string()
@@ -846,32 +943,52 @@ pub(crate) fn serve_stream(
     let refused = std::cell::Cell::new(false);
     let mut receiving = false;
     let mut device = false;
-    let result = accept_mode(&mut Hurried { stream: &mut stream, left: ALL_READS }, &access, hosted.is_some(), &mut |sharing, phone| {
+    let mut computer = None;
+    let mut hurried = Hurried { stream: &mut stream, left: ALL_READS };
+    let result = accept_mode(&mut hurried, &access, hosted.is_some(), book.is_some(), &mut |caller| {
+        let sharing = matches!(caller, Caller::Sharer);
         if let Some(h) = &hosted {
             // Only the private name/approval exchange can follow. No
             // workspace is allocated or streamed until the owner accepts.
             return !sharing && !h.cancelled.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst);
         }
-        if stop.load(Ordering::SeqCst) || st.door.lock().unwrap().generation != generation {
-            return false;
-        }
-        if phone {
-            // Only the encrypted device proof may follow. Desktop access
-            // still requires a verified signature and a local grant.
-            device = true;
-            return true;
-        }
-        let answer = if sharing {
-            if via_server || st.offers_disabled.load(Ordering::SeqCst) || st.offered.lock().unwrap().is_some() {
+        let permanent = {
+            let door = st.door.lock().unwrap();
+            if stop.load(Ordering::SeqCst) || door.generation != generation {
                 return false;
             }
-            receiving = true;
-            st.confirm(&format!("screen:{from_text}"), Some(&st.offers_disabled))
-        } else {
-            st.confirm(&from_text, (attended || st.ask_before.load(Ordering::SeqCst)).then_some(stop))
+            door.permanent
+        };
+        let answer = match caller {
+            Caller::Phone => {
+                // Only the encrypted device proof may follow. Desktop access
+                // still requires a verified signature and a local grant.
+                device = true;
+                return true;
+            }
+            Caller::Sharer => {
+                if via_server || st.offers_disabled.load(Ordering::SeqCst) || st.offered.lock().unwrap().is_some() {
+                    return false;
+                }
+                receiving = true;
+                st.confirm(&format!("screen:{from_text}"), Some(&st.offers_disabled))
+            }
+            Caller::Viewer(card) => {
+                // "Always" goes with a password that stays the same.
+                let lasting = permanent && card.is_some();
+                let trusted = lasting && book.as_ref().zip(card.as_ref()).is_some_and(|(book, card)| book.trusts(&card.key));
+                let answer = if trusted {
+                    Answer::Yes
+                } else {
+                    let ask = attended || st.ask_before.load(Ordering::SeqCst);
+                    st.confirm_caller(&from_text, card.clone(), lasting, ask.then_some(stop))
+                };
+                computer = card.map(|card| Visitor::Computer { card, always: answer == Answer::Always });
+                answer
+            }
         };
         match answer {
-            Answer::Yes => {
+            Answer::Yes | Answer::Always => {
                 !stop.load(Ordering::SeqCst)
                     && (!sharing || !st.offers_disabled.load(Ordering::SeqCst))
                     && st.door.lock().unwrap().generation == generation
@@ -1011,7 +1128,7 @@ pub(crate) fn serve_stream(
                 || st.active().is_some()
                 || st.room().is_some()
                 || st.visiting.load(Ordering::SeqCst)
-                || st.confirm(&format!("device:{code}"), Some(stop)) != Answer::Yes
+                || st.confirm(&format!("device:{code}"), Some(stop)) != Answer::Always
             {
                 let _ = conn.writer.send(&[crate::crypto::ST_DECLINED]);
                 (st.events)(HostEvent::Declined { from: from_text, via_server });
@@ -1021,10 +1138,10 @@ pub(crate) fn serve_stream(
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        share_session(conn, format!("Android {code} · {from_text}"), false, Some(generation), st, platform, Some(request));
+        share_session(conn, format!("Android {code} · {from_text}"), false, Some(generation), st, platform, Some(Visitor::Phone(request)));
         return;
     }
-    share_session(conn, from_text, via_server, Some(generation), st, platform, None);
+    share_session(conn, from_text, via_server, Some(generation), st, platform, computer);
 }
 
 /// Run only after the local user explicitly chose to grant control and
@@ -1051,19 +1168,21 @@ fn share_session(
     generation: Option<u64>,
     st: &Arc<HostState>,
     platform: &Arc<dyn Platform>,
-    device: Option<DeviceAdmission>,
+    visitor: Option<Visitor>,
 ) {
     let origin = if via_server { format!("{from_text} (through the server)") } else { from_text.clone() };
     let stop = Arc::new(AtomicBool::new(false));
     let since = Instant::now();
+    let peer = match &visitor {
+        Some(Visitor::Computer { card, .. }) => card.name.clone(),
+        _ => String::new(),
+    };
+    let mut trusted_now = false;
     {
         let hosted = st.hosted.lock().unwrap();
         let mut active = st.active.lock().unwrap();
-        if hosted.is_some()
-            || st.visiting.load(Ordering::SeqCst)
-            || active.is_some()
-            || st.ask.lock().unwrap().as_ref().is_some_and(|a| a.from.starts_with("device:"))
-        {
+        let mut ask = st.ask.lock().unwrap();
+        if hosted.is_some() || st.visiting.load(Ordering::SeqCst) || active.is_some() || ask.as_ref().is_some_and(|a| a.question.is_phone()) {
             return; // another viewer got in a moment earlier
         }
         // The password was replaced while this caller was proving the old
@@ -1073,31 +1192,49 @@ fn share_session(
             (st.log)(format!("connection from {origin} dropped: the password changed meanwhile"));
             return;
         }
-        if let Some(phone) = &device {
-            let ok = door.permanent
-                && door.devices.as_ref().is_some_and(|store| if phone.enroll { store.remember(&phone.key) } else { store.trusted(&phone.key) });
-            if !ok {
-                drop(door);
-                drop(active);
-                drop(hosted);
-                let _ = conn.writer.send(&[crate::crypto::ST_BAD_PASSWORD]);
-                (st.events)(HostEvent::Declined { from: from_text, via_server });
-                return;
+        let device = match &visitor {
+            Some(Visitor::Phone(phone)) => {
+                let ok = door.permanent
+                    && door.devices.as_ref().is_some_and(|store| if phone.enroll { store.remember(&phone.key) } else { store.trusted(&phone.key) });
+                if !ok {
+                    drop((door, ask, active, hosted));
+                    let _ = conn.writer.send(&[crate::crypto::ST_BAD_PASSWORD]);
+                    (st.events)(HostEvent::Declined { from: from_text, via_server });
+                    return;
+                }
+                Some(KnownBy::Phone(phone.key))
             }
+            Some(Visitor::Computer { card, always }) => {
+                let noted = door.book.as_ref().is_some_and(|book| book.note(card, &from_text, *always, unix_now()));
+                trusted_now = noted && *always;
+                if !noted {
+                    // It was let in for this time all the same.
+                    (st.log)(format!("the computer from {origin} could not be noted"));
+                }
+                Some(KnownBy::Computer(card.key))
+            }
+            None => None,
+        };
+        // Whoever comes in must not get to answer "always" for another.
+        if ask.as_ref().is_some_and(|a| a.question.lasting) {
+            *ask = None;
         }
         *active = Some(Active {
-            device: device.as_ref().map(|d| d.key),
-            info: ActiveInfo { link: conn.link.clone(), peer: String::new(), from: from_text.clone(), via_server, since },
+            device,
+            info: ActiveInfo { link: conn.link.clone(), peer: peer.clone(), from: from_text.clone(), via_server, since },
             stop: stop.clone(),
         });
     }
     (st.log)(format!("session started from {origin}"));
-    (st.events)(HostEvent::Started { from: from_text.clone(), via_server });
+    if trusted_now {
+        (st.events)(HostEvent::Trusted { name: peer.clone(), from: from_text.clone() });
+    }
+    (st.events)(HostEvent::Started { peer, from: from_text.clone(), via_server });
     (st.notify)();
 
     let tally = Arc::new(Tally::default());
     let run = || -> io::Result<EndReason> {
-        if device.is_some() {
+        if let Some(Visitor::Phone(_)) = &visitor {
             conn.writer.send(&[crate::crypto::ST_OK])?;
         }
         let opened = platform.open_screen().and_then(|s| platform.open_input().map(|i| (s, i)));

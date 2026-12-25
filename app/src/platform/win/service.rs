@@ -808,8 +808,10 @@ fn install(from: &Path, sid: &str, key: &str) -> i32 {
     settings.auto_p2p = false;
     settings.vitro_direct = false;
     settings.window_p2p = false;
+    settings.p2p_always = false;
     settings.internet_identity.clear();
     settings.internet_region = None;
+    settings.device_key.clear();
     settings.autostart = false;
     settings.tray = false;
     settings.old_password_notice = false;

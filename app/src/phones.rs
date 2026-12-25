@@ -1,9 +1,7 @@
 //! Only the interactive host owns these grants. The Windows service and
 //! portable config exports must not inherit them.
 use crate::config::{hex, unhex, Settings};
-use crate::platform;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use crate::{platform, protected};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use vitro_core::hostsvc::DeviceTrust;
@@ -46,10 +44,10 @@ impl Phones {
     }
 
     fn read(&self, scope: &str) -> Option<Vec<Key>> {
-        if scope.is_empty() || fs::metadata(&self.file).ok()?.len() > 16384 {
+        if scope.is_empty() {
             return None;
         }
-        let clear = platform::unprotect(&fs::read_to_string(&self.file).ok()?)?;
+        let clear = protected::read(&self.file)?;
         let mut lines = clear.lines();
         if lines.next()? != scope {
             return None;
@@ -74,13 +72,7 @@ impl Phones {
             clear.push('\n');
             clear.push_str(&hex(key));
         }
-        let Some(protected) = platform::protect(&clear) else { return false };
-        let tmp = self.file.with_extension(format!("{}.tmp", std::process::id()));
-        let Ok(mut file) = OpenOptions::new().create_new(true).write(true).open(&tmp) else { return false };
-        let written = file.write_all(protected.as_bytes()).and_then(|_| file.sync_all());
-        drop(file);
-        if written.is_err() || fs::rename(&tmp, &self.file).is_err() {
-            let _ = fs::remove_file(tmp);
+        if !protected::write(&self.file, &clear) {
             return false;
         }
         state.keys = keys;
@@ -120,6 +112,7 @@ impl DeviceTrust for Phones {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn trust_is_local_persistent_revocable_and_bound_to_one_password() {
         let mut s = Settings::default();

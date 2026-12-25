@@ -15,6 +15,8 @@ pub enum Kind {
     Ended,
     Wrong,
     Declined,
+    /// A computer may come in without a question from now on.
+    Trusted,
     Locked,
     Rotated,
     /// A file arrived at this computer during a session.
@@ -73,7 +75,9 @@ impl Entry {
     pub fn of(event: &HostEvent, t: u64) -> Entry {
         let blank = Entry::blank(t, Kind::Rotated);
         match event {
-            HostEvent::Started { from, via_server } => Entry { kind: Kind::Started, from: from.clone(), via_server: *via_server, ..blank },
+            HostEvent::Started { peer, from, via_server } => {
+                Entry { kind: Kind::Started, from: from.clone(), via_server: *via_server, peer: peer.clone(), ..blank }
+            }
             HostEvent::Ended { peer, from, via_server, secs, files_in, files_out } => Entry {
                 kind: Kind::Ended,
                 from: from.clone(),
@@ -87,6 +91,7 @@ impl Entry {
             HostEvent::File { name, taken } => Entry { kind: if *taken { Kind::FileOut } else { Kind::FileIn }, name: name.clone(), ..blank },
             HostEvent::WrongPassword { from, via_server } => Entry { kind: Kind::Wrong, from: from.clone(), via_server: *via_server, ..blank },
             HostEvent::Declined { from, via_server } => Entry { kind: Kind::Declined, from: from.clone(), via_server: *via_server, ..blank },
+            HostEvent::Trusted { name, from } => Entry { kind: Kind::Trusted, from: from.clone(), peer: name.clone(), ..blank },
             HostEvent::Locked { secs } => Entry { kind: Kind::Locked, secs: *secs, ..blank },
             HostEvent::Rotated => blank,
         }
@@ -196,13 +201,10 @@ pub fn news(entries: &[Entry], seen: u64) -> News {
                 n.sessions += 1;
                 n.last = Some(e.clone());
             }
-            // The end of a session knows the name of the other computer.
+            // The end of a session always knows the name of the other computer.
             Kind::Ended => {
-                if let Some(last) = &mut n.last {
-                    if last.from == e.from && last.peer.is_empty() {
-                        last.peer = e.peer.clone();
-                        last.secs = e.secs;
-                    }
+                if let Some(last) = n.last.as_mut().filter(|last| last.kind == Kind::Started && last.from == e.from) {
+                    *last = Entry { t: last.t, ..e.clone() };
                 }
             }
             Kind::Wrong => n.wrong += 1,
@@ -239,29 +241,31 @@ mod tests {
         let v0 = j.version.load(Ordering::SeqCst);
         let events = [
             (100, HostEvent::WrongPassword { from: "203.0.113.5".into(), via_server: false }),
-            (200, HostEvent::Started { from: "198.51.100.7".into(), via_server: true }),
+            (200, HostEvent::Started { peer: "office".into(), from: "198.51.100.7".into(), via_server: true }),
             (230, HostEvent::File { name: "report.docx".into(), taken: true }),
             (260, HostEvent::Ended { peer: "office".into(), from: "198.51.100.7".into(), via_server: true, secs: 60, files_in: 0, files_out: 1 }),
             (300, HostEvent::WrongPassword { from: "203.0.113.5".into(), via_server: false }),
             (301, HostEvent::Locked { secs: 60 }),
             (302, HostEvent::Rotated),
             (400, HostEvent::Declined { from: String::new(), via_server: true }),
+            (450, HostEvent::Trusted { name: "office".into(), from: "198.51.100.7".into() }),
         ];
         for (t, e) in &events {
             j.add(&Entry::of(e, *t));
         }
-        assert_eq!(j.version.load(Ordering::SeqCst), v0 + 8);
+        assert_eq!(j.version.load(Ordering::SeqCst), v0 + 9);
         let all = j.read();
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 9);
+        assert_eq!(all[8], Entry { peer: "office".into(), from: "198.51.100.7".into(), ..Entry::blank(450, Kind::Trusted) });
         assert_eq!(all[2], Entry { name: "report.docx".into(), ..Entry::blank(230, Kind::FileOut) });
         let ended =
             Entry { from: "198.51.100.7".into(), via_server: true, peer: "office".into(), secs: 60, files_out: 1, ..Entry::blank(260, Kind::Ended) };
         assert_eq!(all[3], ended);
         // Rubbish in the file does not hide the rest, nor does a kind of
         // record a later version may add.
-        let more = b"not json\n{\"t\":450,\"kind\":\"something new\"}\n{\"t\":500,\"kind\":\"started\"}\n";
+        let more = b"not json\n{\"t\":460,\"kind\":\"something new\"}\n{\"t\":500,\"kind\":\"started\"}\n";
         std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(more).unwrap();
-        assert_eq!(j.read().len(), 9);
+        assert_eq!(j.read().len(), 10);
 
         let n = news(&all, 0);
         assert_eq!((n.sessions, n.wrong), (1, 2));
@@ -270,7 +274,7 @@ mod tests {
         // Looked at up to the session: only what came later is news.
         let n = news(&all, 260);
         assert_eq!((n.sessions, n.wrong, n.last), (0, 1, None));
-        assert_eq!(news(&all, 400), News::default());
+        assert_eq!(news(&all, 400), News::default(), "what the owner did is no news");
         j.clear();
         assert!(j.read().is_empty());
     }
@@ -297,7 +301,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let j = Journal::new(path.clone());
         // Someone was here, and took a file.
-        j.add(&Entry::of(&HostEvent::Started { from: "198.51.100.7".into(), via_server: false }, 10));
+        j.add(&Entry::of(&HostEvent::Started { peer: String::new(), from: "198.51.100.7".into(), via_server: false }, 10));
         j.add(&Entry::of(&HostEvent::File { name: "accounts.xlsx".into(), taken: true }, 20));
         let ended = HostEvent::Ended { peer: "stranger".into(), from: "198.51.100.7".into(), via_server: false, secs: 50, files_in: 0, files_out: 1 };
         j.add(&Entry::of(&ended, 60));

@@ -5,6 +5,7 @@ mod app;
 #[cfg(all(test, windows))]
 mod auto_browser_test;
 mod backend;
+mod computers;
 mod config;
 #[cfg(all(test, windows))]
 mod covered_browser_test;
@@ -20,6 +21,7 @@ mod native_window;
 mod network_menu;
 mod phones;
 mod platform;
+mod protected;
 mod recent;
 mod service;
 mod spaces;
@@ -51,7 +53,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
 
@@ -326,7 +328,7 @@ fn main() {
         }
         // Closing the window leaves the program running beside the clock,
         // as long as the icon is there to open it again.
-        let mut s = backend.store.load();
+        let mut s = backend.settings();
         if backend.exiting.load(Ordering::SeqCst) || !s.tray || !(platform::tray_alive() || !open) {
             break;
         }
@@ -335,13 +337,19 @@ fn main() {
             platform::tray_notify(tr.tray_hint_title, tr.tray_hint);
             s.tray_hint_shown = true;
             backend.store.save(&s);
+            backend.apply(&s);
         }
         log("waiting beside the clock".into());
         while rx.try_recv().is_ok() {}
+        let mut tended: Option<Instant> = None;
         open = loop {
             platform::pump_messages();
             if backend.exiting.load(Ordering::SeqCst) {
                 break 'run;
+            }
+            if tended.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+                backend.beside_the_clock();
+                tended = Some(Instant::now());
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(Cmd::Open) => break true,
