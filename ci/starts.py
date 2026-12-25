@@ -1,12 +1,11 @@
 """Starts Vitro.exe again and again and tells about every start that brought no window.
 
-Usage: starts.py <Vitro.exe> <report> <how many> [planted.dll]
+Usage: starts.py <Vitro.exe> <report> <how many>
 
 Where the graphics have no OpenGL the first copy of the program starts a second one and ends. The log
 of the program says when the window is there. If it does not come, the report tells which copies ran,
-how they ended, which windows they show and who holds the file "vitro.lock". With planted.dll the
-program starts among foreign libraries, see planted.py. The last line of the report is
-"starts: good" or "starts: PROBLEM".
+how they ended, which windows they show and who holds the file "vitro.lock". The last line of the
+report is "starts: good" or "starts: PROBLEM".
 """
 import ctypes
 import pathlib
@@ -18,9 +17,7 @@ import tempfile
 import time
 from ctypes import wintypes as w
 
-from planted import Program, foreign_names
-
-LIMIT = 15.0  # seconds for one start
+LIMIT = 20.0  # seconds for one start
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 
@@ -29,6 +26,13 @@ class ProcessEntry(ctypes.Structure):
     _fields_ = [
         ("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD), ("heap", ctypes.c_size_t), ("module", w.DWORD),
         ("threads", w.DWORD), ("parent", w.DWORD), ("priority", w.LONG), ("flags", w.DWORD), ("name", w.WCHAR * 260),
+    ]
+
+
+class ModuleEntry(ctypes.Structure):
+    _fields_ = [
+        ("size", w.DWORD), ("module", w.DWORD), ("pid", w.DWORD), ("usage", w.DWORD), ("own_usage", w.DWORD),
+        ("base", ctypes.c_void_p), ("length", w.DWORD), ("handle", w.HMODULE), ("name", w.WCHAR * 256), ("path", w.WCHAR * 260),
     ]
 
 
@@ -43,6 +47,7 @@ EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 k32.CreateToolhelp32Snapshot.restype = w.HANDLE
 k32.CreateToolhelp32Snapshot.argtypes = [w.DWORD, w.DWORD]
 k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(ProcessEntry)]
+k32.Module32FirstW.argtypes = k32.Module32NextW.argtypes = [w.HANDLE, ctypes.POINTER(ModuleEntry)]
 k32.OpenProcess.restype = w.HANDLE
 k32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
 k32.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
@@ -58,17 +63,26 @@ u32.IsWindowVisible.argtypes = [w.HWND]
 u32.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPVOID, w.UINT, w.UINT, ctypes.c_void_p]
 
 
+def snapshot(kind, pid, entry, first, following):
+    """Goes through a list that Windows makes of its processes or of the libraries of one of them."""
+    snap = k32.CreateToolhelp32Snapshot(kind, pid)
+    entry.size = ctypes.sizeof(entry)
+    more = first(snap, ctypes.byref(entry))
+    while more:
+        yield entry
+        more = following(snap, ctypes.byref(entry))
+    k32.CloseHandle(snap)
+
+
 def children(parent):
     """The processes that this one has started and that still run."""
-    snap, found = k32.CreateToolhelp32Snapshot(2, 0), []
-    entry = ProcessEntry(size=ctypes.sizeof(ProcessEntry))
-    more = k32.Process32FirstW(snap, ctypes.byref(entry))
-    while more:
-        if entry.parent == parent:
-            found.append((entry.pid, entry.name))
-        more = k32.Process32NextW(snap, ctypes.byref(entry))
-    k32.CloseHandle(snap)
-    return found
+    return [(e.pid, e.name) for e in snapshot(2, 0, ProcessEntry(), k32.Process32FirstW, k32.Process32NextW) if e.parent == parent]
+
+
+def libraries(pid):
+    """The names of the libraries that a process has loaded, without the program itself."""
+    names = [e.name.lower() for e in snapshot(8, pid, ModuleEntry(), k32.Module32FirstW, k32.Module32NextW)]
+    return {n for n in names if not n.endswith(".exe")}
 
 
 class Copy:
@@ -143,57 +157,80 @@ def lock_state(lock):
     return f"number in it {written!r}, opening it as Vitro does: {f'error {error}' if error else 'works'}, held by {holders(lock) or 'nobody'}"
 
 
-def start(program, planted):
-    """One start: the seconds until the window came, or None and what is to be told about it."""
-    folder = pathlib.Path(tempfile.mkdtemp(prefix="vitro-start-"))
-    if planted:
-        library, names = planted
-        shutil.copy(program, folder / "Vitro.exe")
-        program = folder / "Vitro.exe"
-        for name in names:
-            shutil.copy(library, folder / name)
-    data = folder / "data"
-    log = data / "vitro.log"
-    began = time.perf_counter()
-    first = subprocess.Popen([program, "--data-dir", data], cwd=folder)
-    first_ended, copies, written, took = None, {}, "", None
-    while (now := time.perf_counter() - began) < LIMIT:
-        for pid, name in children(first.pid):
-            copies.setdefault(pid, Copy(pid, name, now)) if pid not in copies else None
-        if first_ended is None and first.poll() is not None:
-            first_ended = now
-        written = log.read_text("utf-8", "replace") if log.exists() else ""
-        if "window opened" in written:
-            took = now
-            break
-        over = [c.look(now) for c in copies.values()]
-        # Nobody is left who could still show it.
-        if first_ended is not None and now > first_ended + 1 and all(over):
-            break
-        time.sleep(0.004)
-    told = []
-    if took is None:
-        told.append(f"first copy {first.pid}: " + ("still runs" if first_ended is None else f"ended after {first_ended:.3f} s with {first.returncode & 0xFFFFFFFF:#x}"))
-        told += [c.tell() for c in copies.values()] or ["no second copy was seen"]
-        told += [f"log: {line}" for line in written.splitlines()]
-        told.append(f"vitro.lock: {lock_state(data / 'vitro.lock')}")
-        told += windows_of({first.pid, *copies})
-        told += [f"foreign library that ran: {p.name}" for p in folder.glob("*.ran")]
-    subprocess.run(["taskkill", "/F", "/IM", "Vitro.exe"], capture_output=True)
-    for c in copies.values():
-        if c.handle:
-            k32.WaitForSingleObject(c.handle, 5000)
-            k32.CloseHandle(c.handle)
-    first.wait()
-    shutil.rmtree(folder, ignore_errors=True)
-    return took, told
+class Start:
+    """One start of the program from the folder it lies in, with new settings.
+
+    took: seconds until the window came, or None.  told: what there is to say if it did not come.
+    ran: the foreign libraries of that folder that ran, see planted.rs.  loaded: the names of the
+    libraries in use at the end.  `stay`: seconds to wait for more of them once the window is there.
+    """
+
+    def __init__(self, exe, stay=0.0):
+        self.took, self.told, self.loaded = None, [], set()
+        data = pathlib.Path(tempfile.mkdtemp(prefix="vitro-start-"))
+        log = data / "vitro.log"
+        began = time.perf_counter()
+        first = subprocess.Popen([exe, "--data-dir", data], cwd=exe.parent)
+        ended, copies, written = None, {}, ""
+        while (now := time.perf_counter() - began) < LIMIT:
+            for pid, name in children(first.pid):
+                if pid not in copies:
+                    copies[pid] = Copy(pid, name, now)
+            if ended is None and first.poll() is not None:
+                ended = now
+            written = log.read_text("utf-8", "replace") if log.exists() else ""
+            if "window opened" in written:
+                self.took = now
+                break
+            # Nobody is left who could still show it.
+            if ended is not None and now > ended + 1 and all([c.look(now) for c in copies.values()]):
+                break
+            time.sleep(0.004)
+        if self.took is None:
+            end = "still runs" if ended is None else f"ended after {ended:.3f} s with {first.returncode & 0xFFFFFFFF:#x}"
+            self.told = [f"first copy {first.pid}: {end}"]
+            self.told += [c.tell() for c in copies.values()] or ["no second copy was seen"]
+            self.told += [f"log: {line}" for line in written.splitlines()[-8:]]
+            self.told.append(f"vitro.lock: {lock_state(data / 'vitro.lock')}")
+            self.told += windows_of({first.pid, *copies})[:12]
+        elif stay:
+            time.sleep(stay)
+            self.loaded = set().union(*(libraries(pid) for pid in (first.pid, *copies)))
+        subprocess.run(["taskkill", "/F", "/IM", exe.name], capture_output=True)
+        first.wait()
+        for c in copies.values():
+            if c.handle:
+                k32.WaitForSingleObject(c.handle, 5000)
+                k32.CloseHandle(c.handle)
+        self.ran = sorted(p.name.removesuffix(".ran") for p in exe.parent.glob("*.ran"))
+        for p in exe.parent.glob("*.ran"):
+            p.unlink()
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def series(exe, count, say):
+    """That many starts: (how many brought no window, the foreign libraries that ran)."""
+    times, missed, ran = [], 0, set()
+    for n in range(1, count + 1):
+        start = Start(exe)
+        ran.update(start.ran)
+        if start.took is None:
+            missed += 1
+            say(f"start {n}: no window")
+        elif start.ran:
+            say(f"start {n}: foreign libraries that ran: {', '.join(start.ran)}")
+        else:
+            times.append(start.took)
+        for line in start.told:
+            say(f"    {line}")
+    if times:
+        say(f"window after {statistics.median(times):.2f} s as a rule, {max(times):.2f} s at most")
+    say(f"starts without a window: {missed} of {count}")
+    return missed, ran
 
 
 def main():
-    program, report, count = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve(), int(sys.argv[3])
-    planted = None
-    if len(sys.argv) > 4:
-        planted = (pathlib.Path(sys.argv[4]).resolve(), foreign_names(Program(program.read_bytes())))
+    exe, report = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
     report.parent.mkdir(parents=True, exist_ok=True)
 
     def say(text):
@@ -202,19 +239,7 @@ def main():
             out.write(text + "\n")
 
     k32.SetErrorMode(1)  # A program that cannot start ends at once instead of showing a message.
-    times, missed = [], 0
-    for n in range(1, count + 1):
-        took, told = start(program, planted)
-        if took is None:
-            missed += 1
-            say(f"start {n}: no window")
-            for line in told[:40]:
-                say(f"    {line}")
-        else:
-            times.append(took)
-    if times:
-        say(f"{count} starts{' among foreign libraries' if planted else ''}: window after {statistics.median(times):.2f} s as a rule, {max(times):.2f} s at most")
-    say(f"starts without a window: {missed} of {count}")
+    missed, _ = series(exe, int(sys.argv[3]), say)
     say(f"starts: {'PROBLEM' if missed else 'good'}")
     sys.exit(1 if missed else 0)
 

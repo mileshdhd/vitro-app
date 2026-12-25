@@ -1,7 +1,6 @@
-# Why did the window of Vitro once not come on a runner, which has no OpenGL? The published program is
-# started hundreds of times, and every start without a window is written down.
+# How often does Windows take a foreign library that lies beside the published Vitro.exe, and which one?
 # Runs on a push to the branch "cause", the report comes back as the branch "ci-cause".
-name: Cause of the missing window
+name: Foreign libraries beside 0.11.1
 
 on:
   push:
@@ -28,21 +27,7 @@ jobs:
       - name: Among foreign libraries
         shell: pwsh
         run: |
-          python ci/starts.py program/Vitro.exe results/foreign.txt 120 planted.dll
-          exit 0
-      - name: By itself
-        shell: pwsh
-        run: |
-          python ci/starts.py program/Vitro.exe results/plain.txt 200
-          exit 0
-      - name: With the real-time protection of Defender
-        shell: pwsh
-        run: |
-          (Get-MpPreference).ExclusionPath | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
-          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -DisableScriptScanning $false
-          Start-Sleep 20
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled | Format-List | Out-File results/protected.txt -Encoding utf8
-          python ci/starts.py program/Vitro.exe results/protected.txt 200
+          python ci/planted.py program/Vitro.exe planted.dll results/foreign.txt 250
           exit 0
       - name: Publish
         if: always()
