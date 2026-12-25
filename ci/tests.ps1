@@ -1,6 +1,7 @@
 <#
   Runs the tests on a real Windows desktop: the ordinary ones, then every ignored test that needs a
-  desktop, each alone and with a time limit.
+  desktop, each alone and with a time limit. The tests with a real browser run again, several times,
+  in Chrome and in Edge.
 #>
 param([string] $Out = 'results/tests')
 
@@ -38,14 +39,21 @@ function Run([object] $program, [string[]] $arguments, [string] $log, [int] $sec
     $p = Start-Process $program.Path -ArgumentList $arguments -WorkingDirectory $program.Folder -NoNewWindow -PassThru -RedirectStandardOutput $file -RedirectStandardError "$file.err"
     $null = $p.Handle
     $ended = $p.WaitForExit($seconds * 1000)
-    if (-not $ended) { Save-Screen "$log-stuck"; Stop-Process -Id $p.Id -Force; Start-Sleep 1 }
+    if (-not $ended) { Save-Screen "$log-stuck"; Stop-Process -Id $p.Id -Force }
+    # The windows of a failed test stay open and hold its log.
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $program.Path } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
     Get-Content "$file.err" -ErrorAction SilentlyContinue | Add-Content $file -Encoding utf8
     Remove-Item "$file.err" -Force -ErrorAction SilentlyContinue
     $result = Select-String -Path $file -Pattern '^test result: .*' | ForEach-Object { $_.Matches[0].Value } | Select-Object -Last 1
-    $failed = Select-String -Path $file -Pattern '^test (\S+) .*FAILED|panicked at .*' | ForEach-Object { '      ' + $_.Line } | Select-Object -First 12
+    $failed = Select-String -Path $file -Pattern '^test \S+ .*FAILED|panicked at .*' -CaseSensitive | ForEach-Object { '      ' + $_.Line } | Select-Object -First 12
     $text = if (-not $ended) { "stopped after $seconds s" } elseif ($result) { $result } else { "ended with $($p.ExitCode)" }
     @($text) + @($failed) -join "`n"
 }
+
+# Every program of the runner has administrator rights. Vitro does not offer such windows to a guest,
+# so the tests are told to take their own ones all the same.
+$env:VITRO_TEST_LENIENT = '1'
 
 Say ((Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version | Format-List | Out-String).Trim())
 Say ((Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution | Format-List | Out-String).Trim())
@@ -64,6 +72,20 @@ foreach ($p in $app) {
     foreach ($name in $names | Where-Object { $_ -notmatch $skip }) {
         $log = 'desktop-' + ($name -replace '.*::')
         Say "$name`: $(Run $p @('--ignored', '--exact', '--nocapture', '--test-threads=1', $name) $log 150)"
+    }
+}
+
+Say "`n== A guest and the host in one browser, again and again"
+$browsers = @{
+    chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+    edge   = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+}
+foreach ($browser in $browsers.Keys | Sort-Object) {
+    $env:VITRO_TEST_BROWSER = $browsers[$browser]
+    if (-not (Test-Path $env:VITRO_TEST_BROWSER)) { Say "$browser`: not installed"; continue }
+    Say "$browser $((Get-Item $env:VITRO_TEST_BROWSER).VersionInfo.ProductVersion)"
+    foreach ($round in 1..3) {
+        foreach ($p in $app) { Say "  $round`: $(Run $p @('--ignored', '--nocapture', '--test-threads=1', 'covered_browser_test') "browser-$browser-$round" 150)" }
     }
 }
 exit 0

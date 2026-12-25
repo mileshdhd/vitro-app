@@ -49,6 +49,8 @@ struct State {
     scale: f64,
     selected: usize,
     // The last presses, releases and changes of the focus, for a test that fails.
+    // Only printed, when a test fails.
+    #[allow(dead_code)]
     events: String,
     text: String,
 }

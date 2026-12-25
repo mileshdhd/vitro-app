@@ -1,7 +1,8 @@
 <#
   Starts the finished Vitro.exe on a real Windows desktop and takes pictures: the first page, the VPN
   window, a VPN network with the real Wintun driver, and the same window after the network was
-  deleted. The clicks go to fixed places of the 1000 x 680 and 600 x 625 windows at 100 %.
+  deleted. The clicks go to fixed places of the 1000 x 680 and 600 x 625 windows at 100 %. The last
+  line of the report is "verdict: good" or "verdict: bad".
 #>
 param(
     [Parameter(Mandatory)] [string] $Exe,
@@ -29,6 +30,7 @@ public static class Desk {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 }
 '@
 
@@ -61,48 +63,79 @@ function Click([IntPtr] $window, [int] $x, [int] $y) {
     Start-Sleep -Milliseconds 400
 }
 
+# Tells whether the VPN adapter is there with an address of its network.
 function Show-Adapter([string] $when) {
+    $up = $false
     $a = Get-NetAdapter -Name 'Vitro*' -IncludeHidden -ErrorAction SilentlyContinue
-    if ($a) { foreach ($x in $a) { Say "$when`: adapter '$($x.Name)' ($($x.InterfaceDescription)) $($x.Status), address $((Get-NetIPAddress -InterfaceIndex $x.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress -join ', ')" } }
-    else { Say "$when`: no Vitro adapter" }
+    if (-not $a) { Say "$when`: no Vitro adapter" }
+    foreach ($x in $a) {
+        $ip = (Get-NetIPAddress -InterfaceIndex $x.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress -join ', '
+        Say "$when`: adapter '$($x.Name)' ($($x.InterfaceDescription)) $($x.Status), address $ip"
+        if ($ip -like '*10.201.*') { $up = $true }
+    }
+    $up
 }
 
 $data = Join-Path ([IO.Path]::GetTempPath()) 'vitro-app-check'
 Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
-$run = Start-Process $Exe -ArgumentList '--data-dir', $data -PassThru
-$main = Wait-Window 'Vitro' 30
-Say "main window: $(if ($main -ne [IntPtr]::Zero) { 'open' } else { 'not found' })"
+$bad = [System.Collections.Generic.List[string]]::new()
+[void](Start-Process $Exe -ArgumentList '--data-dir', $data -PassThru)
+# Without OpenGL the program starts a second copy of itself: the log tells when the window is there.
+for ($i = 0; $i -lt 120; $i++) {
+    if ((Get-Content "$data\vitro.log" -Raw -ErrorAction SilentlyContinue) -match 'window opened') { break }
+    Start-Sleep -Milliseconds 500
+}
+Start-Sleep 8
+$main = Wait-Window 'Vitro' 10
+$owner = 0u
+[void][Desk]::GetWindowThreadProcessId($main, [ref] $owner)
+Say "main window: $(if ($main -ne [IntPtr]::Zero) { "open, process $owner" } else { 'not found' })"
+if ($main -eq [IntPtr]::Zero) { $bad.Add('no window') }
 [void][Desk]::SetWindowPos($main, [IntPtr]::Zero, 0, 0, 0, 0, 0x41)
 [void][Desk]::SetForegroundWindow($main)
-Start-Sleep 12
+Start-Sleep 5
 Save-Screen '1-home'
-Show-Adapter 'before'
+[void](Show-Adapter 'before')
 
 # The button of the VPN lies under a text whose height depends on the network: try the places in turn.
 $vpn = [IntPtr]::Zero
-foreach ($y in 523, 508, 493, 478, 463, 538, 553) {
+foreach ($y in 523, 508, 538, 553, 493) {
     Click $main 161 $y
-    $vpn = Wait-Window 'Vitro VPN' 4
+    $vpn = Wait-Window 'Vitro VPN' 5
     if ($vpn -ne [IntPtr]::Zero) { Say "VPN window: open (button at $y)"; break }
 }
-if ($vpn -eq [IntPtr]::Zero) { Say 'VPN window: not found'; Save-Screen '2-no-vpn-window' }
+if ($vpn -eq [IntPtr]::Zero) { Say 'VPN window: not found'; Save-Screen '2-no-vpn-window'; $bad.Add('no VPN window') }
 else {
     [void][Desk]::SetWindowPos($vpn, [IntPtr]::Zero, 200, 0, 0, 0, 0x41)
     Start-Sleep 2
     Save-Screen '2-vpn'
+    # The name, then "Create network".
     Click $vpn 299 193
     [System.Windows.Forms.SendKeys]::SendWait('Test')
     Start-Sleep 1
     Click $vpn 299 389
-    Start-Sleep 25
+    $up = $false
+    for ($i = 0; $i -lt 8 -and -not $up; $i++) { Start-Sleep 5; $up = Show-Adapter "after $(5 * $i + 5) s" }
+    if (-not $up) { $bad.Add('no VPN network') }
+    Start-Sleep 5
     Save-Screen '3-vpn-network'
-    Show-Adapter 'network created'
+    # "Delete network" at the top, then the same words in the question.
+    Click $vpn 518 40
+    Start-Sleep 1
+    Save-Screen '4-vpn-question'
+    Click $vpn 242 391
+    Start-Sleep 8
+    Save-Screen '5-vpn-deleted'
+    if (Show-Adapter 'network deleted') { $bad.Add('the adapter is still there') }
 }
-$alive = -not $run.HasExited
-Say "main program after the VPN: $(if ($alive) { 'running' } else { "ended with $($run.ExitCode)" })"
-if ($vpn -ne [IntPtr]::Zero) { [void][Desk]::PostMessageW($vpn, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 4; Save-Screen '4-vpn-close' }
-if ($alive) { Stop-Process $run -Force; Start-Sleep 6 }
-Get-Process Vitro -ErrorAction SilentlyContinue | ForEach-Object { Say "still running: $($_.Id)"; Stop-Process $_ -Force }
-Show-Adapter 'at the end'
+$alive = Get-Process -Id $owner -ErrorAction SilentlyContinue
+Say "main program after the VPN: $(if ($alive) { 'running' } else { 'gone' })"
+if (-not $alive) { $bad.Add('the program is gone') }
+if ($vpn -ne [IntPtr]::Zero) { [void][Desk]::PostMessageW($vpn, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 4 }
+if ($alive) { Stop-Process -Id $owner -Force; Start-Sleep 6 }
+# The VPN window ends together with the main one.
+Get-Process Vitro -ErrorAction SilentlyContinue | ForEach-Object { Say "still running: $($_.Id)"; $bad.Add('a process stayed'); Stop-Process $_ -Force }
+if (Show-Adapter 'at the end') { $bad.Add('the adapter stayed') }
 if (Test-Path "$data\vitro.log") { Copy-Item "$data\vitro.log" (Join-Path $Out 'vitro.log') }
+Say "verdict: $(if ($bad.Count) { "bad, $($bad -join '; ')" } else { 'good' })"
 exit 0

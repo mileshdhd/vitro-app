@@ -60,7 +60,8 @@ pub fn home_in(profile: &Path) -> Home {
 }
 
 /// A file name that is safe to create in a folder, whatever was sent: no
-/// folders, no characters a file system refuses, no device names.
+/// folders, no characters a file system refuses, no device names, nothing
+/// that Windows acts on before anyone opens it.
 pub fn safe_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
     let mut clean: String = last
@@ -82,7 +83,22 @@ pub fn safe_name(name: &str) -> String {
         let stem: String = stem.chars().take(180 - ext.chars().count()).collect();
         clean = format!("{stem}{ext}");
     }
+    if acts_unopened(&clean) {
+        clean.push_str(".download");
+    }
     clean
+}
+
+/// True for files that work as soon as their folder is on the screen. The
+/// picture of a shortcut may be said to lie on a server of the sender:
+/// Windows then signs in there and gives away the name and the password hash
+/// of the person. Browsers rename such downloads in the same way.
+fn acts_unopened(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    name == "desktop.ini"
+        || (ending.starts_with('{') && ending.ends_with('}'))
+        || matches!(ending, "lnk" | "url" | "pif" | "scf" | "local" | "theme" | "library-ms" | "search-ms" | "searchconnector-ms")
 }
 
 /// True for the names Windows keeps for devices, with any ending: "CON",
@@ -233,6 +249,8 @@ impl Inbox {
         }
         let done = file.flush().and_then(|_| {
             drop(file);
+            // Before the file gets the name people open it by.
+            mark_as_received(&part);
             // Someone may have created a file with this name in the meantime.
             let dest = if dest.exists() {
                 let dir = dest.parent().unwrap_or(Path::new("."));
@@ -242,9 +260,6 @@ impl Inbox {
             };
             std::fs::rename(&part, &dest).map(|_| dest)
         });
-        if let Ok(dest) = &done {
-            mark_as_received(dest);
-        }
         if done.is_err() {
             let _ = std::fs::remove_file(&part);
         }
@@ -384,6 +399,16 @@ mod tests {
         assert_eq!(safe_name("photo\u{202E}gpj.exe"), "photogpj.exe");
         assert_eq!(safe_name("a\u{200B}b\u{2066}c\u{FEFF}.txt"), "abc.txt");
         assert_eq!(safe_name("nul .txt"), "_nul .txt");
+        // Windows acts on these while they only lie in an open folder.
+        for name in ["фото.lnk", "Сайт.URL", "a.scf", "desktop.ini", "Документы.library-ms", "b.searchConnector-ms", "c.theme", "Vitro.exe.local"]
+        {
+            assert_eq!(safe_name(name), format!("{name}.download"));
+        }
+        assert_eq!(safe_name("отчёт.{00021401-0000-0000-C000-000000000046}"), "отчёт.{00021401-0000-0000-C000-000000000046}.download");
+        assert_eq!(safe_name("a.lnk. "), "a.lnk.download");
+        for name in ["a.lnk.download", "url", "lnk.txt", "мой desktop.ini.txt", "setup.exe"] {
+            assert_eq!(safe_name(name), name);
+        }
         let long = format!("{}.tar.gz", "я".repeat(400));
         let cut = safe_name(&long);
         assert!(cut.chars().count() <= 180 && cut.ends_with(".gz"));

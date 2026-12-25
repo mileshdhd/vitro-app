@@ -243,6 +243,9 @@ impl Outbox {
 /// The longest the host loop sits still, so that it notices everything else
 /// (the pointer, the clipboard, a request to stop) in good time.
 const SLICE: Duration = Duration::from_millis(8);
+/// The longest sleep of a session that has to look at the screen itself: a key
+/// or a click shortens its wait for the next look.
+const HEAR_INPUT: Duration = Duration::from_millis(3);
 /// How soon after a key or a click the screen is worth a look: programs
 /// need a moment to draw their answer.
 const AFTER_INPUT: Duration = Duration::from_millis(6);
@@ -552,10 +555,6 @@ pub fn run_host_session(
 
             // ── Pacing ──
             let now = Instant::now();
-            let nap = |d: Duration| {
-                let flow = shared.flow.lock().unwrap();
-                let _ = shared.wake.wait_timeout(flow, d.min(SLICE)).unwrap();
-            };
             if now < next_frame {
                 // Nothing can end this wait sooner, so it is a plain sleep.
                 // A plain sleep is exact, while a wait with a time limit ends
@@ -578,7 +577,8 @@ pub fn run_host_session(
                 if !due && soon.is_none_or(|t| now < t) {
                     let until = asked_at.map_or(now, |t| t + interval);
                     let until = soon.map_or(until, |t| until.min(t));
-                    nap(until.saturating_duration_since(now).max(Duration::from_millis(1)));
+                    // Exact sleeps again, short enough to hear of a key soon.
+                    std::thread::sleep(until.saturating_duration_since(now).clamp(Duration::from_millis(1), HEAR_INPUT));
                     continue;
                 }
                 asked_at = Some(now);

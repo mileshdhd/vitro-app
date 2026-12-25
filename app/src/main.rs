@@ -259,6 +259,8 @@ fn start_tray(backend: &Arc<Backend>, tx: mpsc::Sender<Cmd>) {
 
 fn main() {
     #[cfg(windows)]
+    platform::win::misc::system_libraries_only();
+    #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--vpn-window")) {
         vpn_window::run_window();
         return;

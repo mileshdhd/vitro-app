@@ -9,10 +9,31 @@ use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectDat
 use windows::Win32::Security::PSID;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::EventLog::{DeregisterEventSource, RegisterEventSourceW, ReportEventW, EVENTLOG_INFORMATION_TYPE};
+use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+// ───────────────────────────── what runs as Vitro ─────────────────────────────
+
+/// Windows looks for a library beside the program first. A file somebody put
+/// there, into the folder with downloads say, would run as Vitro, with
+/// administrator rights in the VPN window. From this call on libraries come
+/// from the system folder or from the full path they are asked for with. The
+/// ones Vitro.exe is linked to are loaded earlier: see build.rs for them.
+pub fn system_libraries_only() {
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS) };
+}
+
+/// Explorer by its full path: a bare name is looked for beside Vitro first.
+pub fn explorer() -> PathBuf {
+    let mut buf = [0u16; 300];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    let folder = if n == 0 || n >= buf.len() { "C:\\Windows".into() } else { String::from_utf16_lossy(&buf[..n]) };
+    PathBuf::from(folder).join("explorer.exe")
+}
 
 // ───────────────────────────── the clipboard ─────────────────────────────
 

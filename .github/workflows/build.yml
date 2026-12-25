@@ -1,6 +1,7 @@
-# Builds Vitro.exe with Microsoft's tools, checks it with Microsoft Defender and runs the tests on a
-# real Windows desktop. The results come back as branches: ci-build-... (the program, the verdict of
-# Defender, pictures) and ci-tests-... (the logs of the tests).
+# Builds Vitro.exe with Microsoft's tools, packs the archive that people get, checks this archive with
+# Microsoft Defender and runs the tests on a real Windows desktop. The results come back as branches:
+# ci-build-... (the archive, the verdict of Defender, pictures) and ci-tests-... (the logs of the tests).
+# The actions are named by commit: a tag could be moved to other code.
 name: Build
 
 on:
@@ -26,14 +27,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Rust
         shell: bash
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
           rustc -vV
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry/index
@@ -46,9 +47,9 @@ jobs:
         run: |
           cargo build --release --locked -p vitro -p vitro-server
           mkdir -p results/programs results/check
+          echo "ARCHIVE=Vitro-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-Windows-x64" | tee -a "$GITHUB_ENV"
           cp target/release/vitro.exe results/programs/Vitro.exe
           cp target/release/vitro-server.exe results/programs/
-          sha256sum results/programs/*.exe | tee results/sha256.txt
       - name: Wintun
         shell: pwsh
         run: |
@@ -60,7 +61,15 @@ jobs:
           if ((Get-FileHash results/programs/wintun.dll).Hash -ne 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE') { throw 'another wintun.dll' }
       - name: Pack
         shell: pwsh
-        run: Compress-Archive results/programs/Vitro.exe, results/programs/wintun.dll, results/programs/Wintun-LICENSE.txt results/check/built-here.zip
+        run: |
+          Copy-Item 'package/Как подключиться.txt' results/programs/
+          Compress-Archive results/programs/Vitro.exe, results/programs/wintun.dll, results/programs/Wintun-LICENSE.txt, 'results/programs/Как подключиться.txt' "results/check/$env:ARCHIVE.zip"
+      - name: Foreign libraries beside the program
+        shell: pwsh
+        run: |
+          rustc --crate-type cdylib -C target-feature=+crt-static -o planted.dll ci/planted.rs
+          python ci/planted.py results/programs/Vitro.exe planted.dll results/libraries.txt
+          exit 0
       - name: Microsoft Defender
         shell: pwsh
         run: ./ci/defender.ps1 -Folder results/check
@@ -68,33 +77,54 @@ jobs:
       - name: The program on the desktop
         shell: pwsh
         run: |
-          ./ci/app.ps1 -Exe C:/Vitro-check/built-here/Vitro.exe
+          ./ci/app.ps1 -Exe "C:/Vitro-check/$env:ARCHIVE/Vitro.exe"
           "`n== After the VPN" | Add-Content results/defender.txt
           Get-MpThreatDetection | Select-Object InitialDetectionTime, ProcessName, Resources | Format-List | Out-String | Add-Content results/defender.txt
-          "Vitro.exe is $(if (Test-Path C:/Vitro-check/built-here/Vitro.exe) { 'there' } else { 'gone' })" | Add-Content results/defender.txt
+          "Vitro.exe is $(if (Test-Path "C:/Vitro-check/$env:ARCHIVE/Vitro.exe") { 'there' } else { 'gone' })" | Add-Content results/defender.txt
       - name: Publish
         if: always()
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          rm -rf results/check
-          # Nobody gets a program that Defender takes away.
-          if ! grep -q "^verdict: clean" results/defender.txt || ! grep -q "^Vitro.exe is there" results/defender.txt; then rm -f results/programs/*.exe; fi
-          { echo '```'; cat results/sha256.txt results/defender.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          (cd results/check && sha256sum *.zip) | tee results/sha256.txt
+          (cd results/programs && sha256sum *.exe) | tee -a results/sha256.txt
+          mv results/check/*.zip results/programs/
+          rm -r results/check
+          # Nobody gets a program that failed a check.
+          good() { grep -q "^verdict: clean" results/defender.txt && grep -q "^Vitro.exe is there" results/defender.txt &&
+            grep -q "^verdict: good" results/app/app.txt && grep -q "^foreign libraries: kept out" results/libraries.txt; }
+          good || rm -f results/programs/*.exe results/programs/*.zip
+          { echo '```'; cat results/sha256.txt results/libraries.txt results/app/app.txt results/defender.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           sh ci/publish.sh results "ci-build-${GITHUB_REF_NAME}"
+
+  # Known holes in the libraries that Vitro is built with.
+  libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0
+      - run: test -x ~/.cargo/bin/cargo-audit || cargo install cargo-audit --version 0.23.0 --locked
+      - run: ~/.cargo/bin/cargo-audit audit
+      - run: ~/.cargo/bin/cargo-audit audit --file android/native/Cargo.lock
 
   tests:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Rust
         shell: bash
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry/index

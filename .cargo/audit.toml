@@ -1,0 +1,7 @@
+# cargo audit: notes that do not touch Vitro, each with its reason.
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1.3 comes with spake2. The mistake is in its AVX-512 code, which only a
+    # nightly compiler builds. Vitro is built with the stable one.
+    "RUSTSEC-2026-0620",
+]

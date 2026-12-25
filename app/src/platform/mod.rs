@@ -322,7 +322,10 @@ pub fn message(title: &str, text: &str) {
 
 pub fn open_folder(path: &Path) {
     let _ = std::fs::create_dir_all(path);
-    let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    #[cfg(windows)]
+    let program = win::misc::explorer();
+    #[cfg(not(windows))]
+    let program = "xdg-open";
     let _ = std::process::Command::new(program).arg(path).spawn();
 }
 
@@ -331,7 +334,7 @@ pub fn reveal(path: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+        let _ = std::process::Command::new(win::misc::explorer()).raw_arg(format!("/select,\"{}\"", path.display())).spawn();
     }
     #[cfg(not(windows))]
     if let Some(dir) = path.parent() {

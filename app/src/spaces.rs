@@ -403,8 +403,8 @@ fn access_dialog(
             label(
                 ui,
                 t(
-                    "Только для людей, которым вы полностью доверяете. Гость действует в окне от вашего имени: почта, мессенджеры, файлы, вкладки браузера с вашими входами.",
-                    "Only for people you trust completely. A guest acts in a window as you: mail, messengers, files, browser tabs with your sign-ins.",
+                    "Только для людей, которым вы полностью доверяете. Гость действует в окне от вашего имени: почта, мессенджеры, файлы, вкладки браузера с вашими входами. Открытый терминал или менеджер паролей даст ему доступ ко всему компьютеру: закройте их заранее.",
+                    "Only for people you trust completely. A guest acts in a window as you: mail, messengers, files, browser tabs with your sign-ins. An open terminal or password manager gives access to the whole computer: close them first.",
                 ),
                 regular(13.),
                 l.pal.warn,
