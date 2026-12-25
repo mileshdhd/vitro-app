@@ -1,0 +1,112 @@
+# Builds Vitro.exe with Microsoft's tools, checks it with Microsoft Defender and runs the tests on a
+# real Windows desktop. The results come back as branches: ci-build-... (the program, the verdict of
+# Defender, pictures) and ci-tests-... (the logs of the tests).
+name: Build
+
+on:
+  push:
+    branches: [main, next]
+    paths-ignore: ["README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.97.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+
+jobs:
+  program:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustc -vV
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: program-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      - name: Build
+        shell: bash
+        run: |
+          cargo build --release --locked -p vitro -p vitro-server
+          mkdir -p results/programs results/check
+          cp target/release/vitro.exe results/programs/Vitro.exe
+          cp target/release/vitro-server.exe results/programs/
+          sha256sum results/programs/*.exe | tee results/sha256.txt
+      - name: Wintun
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile wintun.zip
+          Expand-Archive wintun.zip wintun-0.14.1
+          Copy-Item wintun-0.14.1/wintun/bin/amd64/wintun.dll results/programs/
+          Copy-Item wintun-0.14.1/wintun/LICENSE.txt results/programs/Wintun-LICENSE.txt
+          # The same file that Vitro accepts.
+          if ((Get-FileHash results/programs/wintun.dll).Hash -ne 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE') { throw 'another wintun.dll' }
+      - name: Pack
+        shell: pwsh
+        run: Compress-Archive results/programs/Vitro.exe, results/programs/wintun.dll, results/programs/Wintun-LICENSE.txt results/check/built-here.zip
+      - name: Microsoft Defender
+        shell: pwsh
+        run: ./ci/defender.ps1 -Folder results/check
+      # Defender stays on for this one: the VPN window runs with administrator rights.
+      - name: The program on the desktop
+        shell: pwsh
+        run: |
+          ./ci/app.ps1 -Exe C:/Vitro-check/built-here/Vitro.exe
+          "`n== After the VPN" | Add-Content results/defender.txt
+          Get-MpThreatDetection | Select-Object InitialDetectionTime, ProcessName, Resources | Format-List | Out-String | Add-Content results/defender.txt
+          "Vitro.exe is $(if (Test-Path C:/Vitro-check/built-here/Vitro.exe) { 'there' } else { 'gone' })" | Add-Content results/defender.txt
+      - name: Publish
+        if: always()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf results/check
+          # Nobody gets a program that Defender takes away.
+          if ! grep -q "^verdict: clean" results/defender.txt || ! grep -q "^Vitro.exe is there" results/defender.txt; then rm -f results/programs/*.exe; fi
+          sh ci/publish.sh results "ci-build-${GITHUB_REF_NAME}"
+
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: tests-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      - name: Tests
+        shell: pwsh
+        run: ./ci/tests.ps1
+      - name: Publish
+        if: always()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sh ci/publish.sh results "ci-tests-${GITHUB_REF_NAME}"

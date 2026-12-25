@@ -1,6 +1,9 @@
 //! Windows Graphics Capture bound to exactly one selected HWND. We never
 //! capture a monitor, disable the capture border or include secondary windows.
-use crate::native_window::Target;
+use crate::{
+    native_window::Target,
+    window_awake::{self, Awake},
+};
 use std::{
     io,
     mem::size_of,
@@ -388,6 +391,8 @@ struct Source {
     reset: bool,
     data: Vec<u8>,
     size: Size,
+    // A browser draws while this lives, also under other windows.
+    _awake: Awake,
 }
 
 impl Drop for Source {
@@ -511,6 +516,7 @@ pub(crate) fn open(window: Arc<Target>) -> io::Result<Box<dyn ScreenSource>> {
         reset: false,
         data: Vec::new(),
         size: (640, 360),
+        _awake: window_awake::hold(window.hwnd()),
     };
     thread::Builder::new().name("Vitro WGC".into()).spawn(move || {
         let result = (|| -> io::Result<()> {

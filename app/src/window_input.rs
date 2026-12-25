@@ -3,7 +3,7 @@
 //! chooses a logical text recipient without consulting Windows keyboard focus.
 //!
 //! Every message goes straight to the window, so the person at this computer
-//! keeps the real mouse and keyboard. Four rules follow from that:
+//! keeps the real mouse and keyboard. Five rules follow from that:
 //!
 //! * A key is a complete press: down, character, up. A browser deletes on the
 //!   key message and a plain edit box on the character, and a browser accepts
@@ -15,6 +15,8 @@
 //!   release, as it would with a real mouse capture.
 //! * A wheel message carries whole notches of 120 and is not thrown away by a
 //!   Chromium window that lies under another window.
+//! * A click does not take the front and the keyboard from the person at this
+//!   computer while they work in another window of the same program.
 //!
 //! Files that the remote person drops on the window go to the control at that
 //! place if it, or a window around it, asked Windows for dropped files. That
@@ -366,6 +368,16 @@ impl WindowInput {
         None
     }
 
+    /// A browser takes text only in the active window of its thread. If that is
+    /// another of its windows and nobody works there, change to the window of
+    /// the remote person.
+    fn activate(&self, to: Control) {
+        let root = self.window.hwnd();
+        if self.chromium(to) && self.window.valid() && front::other(root, self.pid).is_some() && !front::working() {
+            front::bring(root);
+        }
+    }
+
     /// Chrome, Edge, Yandex Browser, Opera and programs built on Electron or
     /// CEF. They take a line break only from a press of Enter.
     fn chromium(&self, to: Control) -> bool {
@@ -416,6 +428,7 @@ impl InputSink for WindowInput {
             let Some((to, local, screen)) = self.hit() else { return };
             let Some(pos) = point_param(local) else { return };
             let msg = if self.doubled(to, screen) { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN };
+            let _front = if front::working() { front::other(self.window.hwnd(), self.pid).map(front::keep) } else { None };
             if self.send(to, msg, self.held(true), pos) {
                 self.pressed = Some(to);
                 self.focus = Some(to);
@@ -460,6 +473,7 @@ impl InputSink for WindowInput {
         }
         let Some(to) = self.focus else { return };
         let Some((extended, character)) = translate(code, self.ctrl) else { return };
+        self.activate(to);
         let _state = Modifiers::force(to.thread, self.shift, self.ctrl);
         if !self.press(to, code, extended, character) {
             self.focus = None;
@@ -471,6 +485,7 @@ impl InputSink for WindowInput {
             return;
         }
         let Some(to) = self.focus else { return };
+        self.activate(to);
         let mut state = Modifiers::force(to.thread, false, false);
         let chromium = self.chromium(to);
         let mut cr = false;
@@ -588,6 +603,133 @@ mod dropped {
             }
         }
         posted
+    }
+}
+
+/// The windows of one program often share a thread, and a thread has one active
+/// window. A browser makes a window active and brings it to the front at every
+/// press of the button in it. While the person at this computer works in
+/// another window of the same browser, a click of the remote person would take
+/// the screen and the keyboard away from them, and what they type next would
+/// land in the page of the remote person.
+///
+/// So their window stays on top for the length of the press and is the active
+/// one again right after it. The click, a selection with the pointer and the
+/// wheel work all the same. Only text needs the active window: the remote
+/// person can type there when the person at this computer has not touched the
+/// mouse and the keyboard for a few seconds.
+///
+/// Windows of different programs need none of this. Windows does not let a
+/// program in the background come to the front by itself.
+pub(crate) mod front {
+    use windows::Win32::{
+        Foundation::HWND,
+        System::{
+            SystemInformation::GetTickCount,
+            Threading::{AttachThreadInput, GetCurrentThreadId},
+        },
+        UI::{
+            Input::KeyboardAndMouse::{GetLastInputInfo, ReleaseCapture, SetFocus, LASTINPUTINFO},
+            WindowsAndMessaging::*,
+        },
+    };
+
+    pub(crate) const WORKING_MS: u32 = 3000;
+
+    /// Whether the person at this computer used the mouse or the keyboard in
+    /// the last seconds. Messages of a remote person do not count here.
+    pub(crate) fn working() -> bool {
+        #[cfg(test)]
+        if let Some(assumed) = *ASSUME.lock().unwrap() {
+            return assumed;
+        }
+        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let idle = unsafe { GetLastInputInfo(&mut last).as_bool().then(|| GetTickCount().wrapping_sub(last.dwTime)) };
+        // The two clocks can differ a little: an event may lie ahead.
+        idle.is_some_and(|ms| ms < WORKING_MS || ms > u32::MAX - 1000)
+    }
+
+    /// The answer of `working` for a test. Under Wine a released button counts
+    /// as input, and on a real desktop the tester may touch the mouse.
+    #[cfg(test)]
+    pub(crate) static ASSUME: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+    /// The window in front, if it is another one of the same program.
+    pub(super) fn other(root: HWND, pid: u32) -> Option<HWND> {
+        unsafe {
+            let front = GetForegroundWindow();
+            (owner(front) == pid && GetAncestor(front, GA_ROOTOWNER) != root).then_some(front)
+        }
+    }
+
+    fn owner(hwnd: HWND) -> u32 {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        pid
+    }
+
+    /// Joined to the thread that has the front, a thread may give it away.
+    fn joined(to: HWND, work: impl FnOnce()) {
+        unsafe {
+            let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(to, None));
+            let _ = IsGUIThread(true);
+            let joined = theirs != 0 && theirs != ours && AttachThreadInput(ours, theirs, true).as_bool();
+            work();
+            if joined {
+                let _ = AttachThreadInput(ours, theirs, false);
+            }
+        }
+    }
+
+    pub(crate) fn bring(window: HWND) {
+        joined(unsafe { GetForegroundWindow() }, || unsafe {
+            let _ = SetForegroundWindow(window);
+        });
+    }
+
+    /// The window keeps the front while this lives.
+    pub(super) struct Kept {
+        window: HWND,
+        focus: HWND,
+        lifted: bool,
+    }
+
+    const IN_PLACE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
+
+    pub(super) fn keep(window: HWND) -> Kept {
+        unsafe {
+            let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            let known = GetGUIThreadInfo(GetWindowThreadProcessId(window, None), &mut info).is_ok();
+            // On top of all windows it does not disappear behind the other
+            // one even for a moment.
+            let above = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+            let lifted = !above && SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, IN_PLACE).is_ok();
+            Kept { window, focus: if known { info.hwndFocus } else { HWND::default() }, lifted }
+        }
+    }
+
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            unsafe {
+                let now = GetForegroundWindow();
+                // Another program in front is a choice of the person here.
+                if now != self.window && owner(now) == owner(self.window) {
+                    joined(now, || {
+                        // The pressed page holds the mouse. In the thread that
+                        // has the front this is the real one: every movement
+                        // and click of the person here would go to that page.
+                        let _ = ReleaseCapture();
+                        let _ = SetForegroundWindow(self.window);
+                        if IsChild(self.window, self.focus).as_bool() {
+                            let _ = SetFocus(self.focus);
+                        }
+                    });
+                }
+                if self.lifted {
+                    let _ = SetWindowPos(self.window, HWND_NOTOPMOST, 0, 0, 0, 0, IN_PLACE);
+                }
+            }
+        }
     }
 }
 

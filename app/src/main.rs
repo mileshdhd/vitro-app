@@ -6,6 +6,8 @@ mod app;
 mod auto_browser_test;
 mod backend;
 mod config;
+#[cfg(all(test, windows))]
+mod covered_browser_test;
 mod direct;
 mod files_ui;
 mod home;
@@ -34,6 +36,8 @@ mod vpn_ui;
 #[cfg(windows)]
 mod vpn_window;
 mod widgets;
+#[cfg(windows)]
+mod window_awake;
 #[cfg(windows)]
 mod window_capture;
 #[cfg(windows)]

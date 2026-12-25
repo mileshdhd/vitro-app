@@ -1,0 +1,126 @@
+# Why did Microsoft Defender take Vitro 0.11.0 for a trojan? The same source is built with MinGW, as
+# the published 0.11.0 was, and with Microsoft's tools, and Defender looks at every result.
+# Runs on a push to the branch "cause", the report comes back as the branch "ci-cause".
+name: Cause of the alarm
+
+on:
+  push:
+    branches: [cause]
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  RUST_TOOLCHAIN: "1.97.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  # The source of 0.11.0 and the link time of its published Vitro.exe.
+  OLD: "5df34620c9c3f14bc3e15f0400994ae9c0918023"
+  OLD_TIME: "1798051810"
+
+jobs:
+  mingw:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.11.0", "0.11.1"]
+    env:
+      CARGO_HOME: /root/.cargo
+      RUSTUP_HOME: /root/.rustup
+    steps:
+      - name: Tools
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ca-certificates curl git gcc libc6-dev pkg-config mingw-w64 cmake clang nasm zip
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.version == '0.11.0' && env.OLD || github.sha }}
+      - name: Rust
+        run: |
+          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" --target x86_64-pc-windows-gnu
+      # The path and the link time are part of the program: with the same ones the file comes out the same.
+      - name: Build
+        run: |
+          mkdir -p /home/claude/work
+          cp -a "$GITHUB_WORKSPACE" /home/claude/work/vitro
+          cd /home/claude/work/vitro
+          export PATH="$CARGO_HOME/bin:$PATH" SOURCE_DATE_EPOCH="$OLD_TIME"
+          cargo build --release --locked --target x86_64-pc-windows-gnu -p vitro -p vitro-server
+          mkdir -p /tmp/out
+          cp target/x86_64-pc-windows-gnu/release/vitro.exe /tmp/out/Vitro.exe
+          cd /tmp/out
+          sha256sum Vitro.exe
+          zip -9 "$GITHUB_WORKSPACE/${{ matrix.version }}-mingw.zip" Vitro.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.version }}-mingw
+          path: ${{ matrix.version }}-mingw.zip
+          retention-days: 1
+
+  msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.11.0", "0.11.1"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.version == '0.11.0' && env.OLD || github.sha }}
+      - name: Build
+        shell: bash
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          cargo build --release --locked -p vitro -p vitro-server
+          mkdir -p out
+          cp target/release/vitro.exe out/Vitro.exe
+          sha256sum out/Vitro.exe
+      - name: Pack
+        shell: pwsh
+        run: Compress-Archive out/Vitro.exe ${{ matrix.version }}-msvc.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.version }}-msvc
+          path: ${{ matrix.version }}-msvc.zip
+          retention-days: 1
+
+  look:
+    needs: [mingw, msvc]
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          path: probe
+          merge-multiple: true
+      - name: Microsoft Defender
+        shell: pwsh
+        run: ./ci/defender.ps1 -Folder probe
+      - name: Publish
+        if: always()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sh ci/publish.sh results ci-cause
+      # The programs were only for this check.
+      - name: Remove the programs
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" -q '.artifacts[].id' | tr -d '\r' | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done

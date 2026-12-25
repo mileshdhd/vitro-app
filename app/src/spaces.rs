@@ -469,8 +469,8 @@ fn access_dialog(
                 label(
                     ui,
                     t(
-                        "В список не входят окна программ, запущенных от имени администратора. Свёрнутое окно Vitro развернёт, когда гость его выберет. Окно браузера показывает страницу, пока его хотя бы частично видно на вашем экране.",
-                        "Windows of programs that run as administrator are not listed. Vitro restores a minimized window when a guest chooses it. A browser window shows its page while at least a part of it is visible on your screen.",
+                        "В список не входят окна программ, запущенных от имени администратора. Свёрнутое окно Vitro развернёт, когда гость его выберет. Окна могут лежать под другими: гость всё равно видит их целиком. В двух окнах одного браузера печатает кто-то один: пока вы работаете, гость может щёлкать и прокручивать.",
+                        "Windows of programs that run as administrator are not listed. Vitro restores a minimized window when a guest chooses it. The windows may lie under others: the guest still sees them whole. In two windows of one browser one person types at a time: while you work, the guest can click and scroll.",
                     ),
                     regular(12.5),
                     l.pal.text2,
@@ -866,7 +866,9 @@ impl App {
                             label(ui, message, regular(13.), l.pal.warn);
                         }
                         ui.add_space(10.);
-                        label(ui, tr.team_pass, regular(12.), l.pal.text2);
+                        // In one piece: it goes to the next row as a whole.
+                        let pass = egui::RichText::new(tr.team_pass).font(regular(12.)).color(l.pal.text2);
+                        ui.add(egui::Label::new(pass).selectable(false).wrap_mode(egui::TextWrapMode::Extend));
                         let text = if space.reveal { password.as_str() } else { "••••••••••••" };
                         if small_button(ui, &l, Some(icon::COPY), text).clicked() {
                             ui.ctx().copy_text(password.clone());
