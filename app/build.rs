@@ -34,6 +34,16 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 </assembly>
 "#;
 
+/// Libraries that Windows has to look for. The linker's flag below covers them
+/// only where Vitro.exe itself asks: they need each other too, and a library
+/// without that flag which asks first gets a foreign file from beside Vitro.exe.
+/// In 0.11.1 that happened in about one start of a hundred. So they come at
+/// their first use, after `main` has said where libraries may come from. The
+/// others that the program is linked to are always kept ready by Windows, it
+/// never looks for them. ci/planted.py checks both.
+const LOADED_LATER: [&str; 11] =
+    ["bcrypt", "crypt32", "d3d11", "d3dcompiler_47", "dwmapi", "dxgi", "iphlpapi", "opengl32", "userenv", "uxtheme", "wtsapi32"];
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icon.rs");
@@ -71,6 +81,10 @@ fn main() {
         // The libraries the program is linked to come from the system folder
         // only (LOAD_LIBRARY_SEARCH_SYSTEM32), never from beside Vitro.exe.
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+        for library in LOADED_LATER {
+            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{library}.dll");
+        }
         // The same source gives the same file: the linker leaves out the time.
         println!("cargo:rustc-link-arg-bins=/Brepro");
         let mut tools = vec![std::path::PathBuf::from("rc.exe")];

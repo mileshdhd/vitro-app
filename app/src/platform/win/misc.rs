@@ -22,8 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Windows looks for a library beside the program first. A file somebody put
 /// there, into the folder with downloads say, would run as Vitro, with
 /// administrator rights in the VPN window. From this call on libraries come
-/// from the system folder or from the full path they are asked for with. The
-/// ones Vitro.exe is linked to are loaded earlier: see build.rs for them.
+/// from the system folder or from the full path they are asked for with. No
+/// library that Windows has to look for is loaded earlier: see build.rs.
 pub fn system_libraries_only() {
     let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS) };
 }
