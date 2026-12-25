@@ -1,0 +1,65 @@
+
+running 60 tests
+test a_locked_screen_is_reported_and_the_session_lives_on ... ok
+test a_host_cannot_fill_the_memory_of_the_viewer ... ok
+test a_long_way_does_not_lower_the_rate ... ok
+test a_one_time_password_lets_in_once_and_a_permanent_one_replaces_it ... ok
+test a_session_through_the_rendezvous_server ... ok
+test a_viewer_that_stops_drawing_stops_the_host_from_sending ... ok
+test a_whole_session_picture_input_clipboard_goodbye ... ok
+test closing_viewer_withdraws_an_offer_and_never_exposes_the_receiver ... ok
+test computers::a_computer_is_noted_where_nobody_is_asked_and_not_when_it_is_refused ... ok
+test computers::a_computer_that_was_told_always_is_not_asked_about_again ... ok
+test computers::a_room_knows_no_computers ... ok
+test computers::always_goes_with_a_password_that_stays_the_same ... ok
+test computers::internet_code_and_access_outlive_a_restart ... ignored, requires the public iroh test network
+test computers::taking_access_back_beats_a_call_that_is_under_way ... ok
+test computers::the_name_is_no_proof_and_old_programs_are_asked_about_as_before ... ok
+test computers::the_owner_can_say_always_later_from_the_list ... ok
+test a_caller_that_says_nothing_is_dropped_and_counts_for_nothing ... ok
+test ctrl_alt_del_is_pressed_or_refused_aloud ... ok
+test computers::whoever_comes_in_does_not_get_to_answer_always_for_another ... ok
+test devices::approving_an_old_prompt_does_not_undo_revocation ... ok
+test devices::failed_trust_write_does_not_open_the_desktop ... ok
+test devices::a_trusted_device_still_needs_the_password_and_a_fresh_proof ... ok
+test devices::internet_device_pair_and_reconnect ... ignored, requires the public iroh test network
+test devices::hosting_or_visiting_a_room_disables_trusted_desktop_connections ... ok
+test devices::only_device_approval_can_remember_a_new_key ... ok
+test devices::pairing_requires_an_enabled_store_and_a_permanent_password ... ok
+test devices::revocation_ends_the_device_session_and_requires_pairing_again ... ok
+test direct_code_to_local_peer_with_no_services ... ok
+test direct_ipv6_uses_its_numeric_address_and_port ... ok
+test dual_direct_falls_back_to_ipv4_with_one_approval_and_interactive_video ... ok
+test dual_direct_allows_reverse_sharing_with_one_screen_approval ... ok
+test internet_number_round_trip ... ignored, requires the public iroh test network
+test files_go_both_ways ... ok
+test offering_a_screen_requires_an_open_viewer_and_explicit_consent ... ok
+test only_one_viewer_at_a_time_and_the_host_can_end_it ... ok
+test public_tcp_always_asks_even_with_an_old_lan_profile ... ok
+test nothing_listens_means_unreachable ... ok
+test rooms::a_guest_drops_files_on_its_window_and_the_program_gets_them ... ok
+test rooms::a_guest_gets_the_long_list_of_host_windows_and_keeps_it_over_tcp ... ok
+test rooms::a_file_on_its_way_does_not_hold_up_the_keyboard ... ok
+test a_moving_screen_comes_at_the_rate_that_was_asked_for ... ok
+test rooms::a_key_press_shows_on_the_room_picture_without_waiting_for_a_clock ... ok
+test rooms::automatic_window_close_only_detaches_its_guest_over_tcp ... ok
+test rooms::native_assignments_consent_and_withdrawal_over_tcp ... ok
+test rooms::a_window_is_told_of_a_new_picture_and_gets_only_what_changed ... ok
+test rooms::private_program_selection_parking_and_revocation_over_tcp ... ok
+test rooms::room_can_add_then_remove_internet_without_interrupting_tcp ... ignored, requires the public iroh test network
+test rooms::overlay_is_read_only_and_control_requires_exclusive_approval_over_tcp ... ok
+test rooms::six_guests_share_one_internet_number ... ignored, requires the public iroh test network
+test rooms::rooms_and_desktop_calls_require_separate_credentials_and_purposes ... ok
+test rooms::stopping_a_room_revokes_pending_approval ... ok
+test rooms::six_guests_share_one_tcp_room ... ok
+test the_helper_of_the_service_takes_no_calls_from_its_own_computer ... ok
+test the_person_at_the_host_can_say_no_or_yes ... ok
+test the_pointer_of_the_other_computer_and_its_monitors ... ok
+test user_can_share_their_desktop_when_only_the_viewer_can_accept_tcp ... ok
+test wrong_passwords_are_counted_and_lock_the_door ... ok
+test sound_comes_only_when_asked_for ... ok
+test rooms::a_moving_room_window_comes_at_the_chosen_rate ... ok
+test a_key_press_shows_on_the_picture_without_waiting_for_the_frame_clock ... ok
+
+test result: ok. 55 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 23.34s
+

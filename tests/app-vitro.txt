@@ -1,0 +1,93 @@
+
+running 88 tests
+test auto_browser_test::automatic_guest_has_its_own_chromium_window ... ignored, Opens two local Chromium windows in disposable profiles on an interactive Windows desktop
+test backend::tests::a_permanent_code_needs_no_window ... ok
+test computers::tests::a_computer_that_was_always_allowed_stays_so_after_a_restart ... ok
+test config::tests::a_name_is_not_enough_to_inherit_a_saved_internet_password ... ok
+test config::tests::a_password_kept_by_version_0_1_is_turned_into_a_verifier ... ok
+test config::tests::a_permanent_code_comes_back_by_its_own_switch_only ... ok
+test config::tests::a_relay_allowed_for_good_belongs_to_one_code ... ok
+test config::tests::direct_is_opt_in_and_never_enables_a_directory_even_with_stale_flags ... ok
+test config::tests::direct_settings_ignore_old_public_services ... ok
+test config::tests::online_code_keeps_an_independent_identity_after_opt_in ... ok
+test config::tests::pictures_of_recent_computers_get_safe_file_names ... ok
+test config::tests::relay_consent_never_survives_a_restart ... ok
+test config::tests::settings_survive_a_round_trip_and_rubbish_is_repaired ... ok
+test config::tests::the_first_passwords_anyone_would_try_are_refused ... ok
+test config::tests::this_computer_has_a_key_of_its_own_that_only_it_can_read ... ok
+test covered_browser_test::a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser ... ignored, Opens two local Chromium windows in a disposable profile on an interactive desktop and types there
+test covered_browser_test::a_guest_works_in_a_browser_that_other_windows_cover ... ignored, Opens a local Chromium window in a disposable profile on an interactive desktop
+test direct::tests::direct_accepts_no_external_directory_or_hostname ... ok
+test direct::tests::dual_prefers_internet_but_lan_is_ready_during_discovery ... ok
+test direct::tests::interactive_port_never_inherits_a_service_mapping ... ok
+test files_ui::tests::paths_of_either_system_are_taken_apart ... ok
+test i18n::tests::a_computer_is_asked_about_by_its_code_and_always_is_there_only_if_it_counts ... ok
+test i18n::tests::both_languages_have_the_same_places ... ok
+test i18n::tests::sizes_read_naturally ... ok
+test i18n::tests::trust_is_reserved_for_a_device_prompt_in_both_languages ... ok
+test journal::tests::dates_are_worked_out_without_a_calendar_library ... ok
+test journal::tests::events_are_kept_and_summed_up ... ok
+test journal::tests::the_file_does_not_grow_without_end ... ok
+test journal::tests::wrong_passwords_do_not_push_out_the_record_of_sessions ... ok
+test keys::tests::letters_digits_and_the_usual_keys_have_codes ... ok
+test native_window::access_tests::full_access_lists_the_open_windows_follows_them_and_binds_one_at_a_time ... ignored, Temporary Win32 test windows only
+test native_window::tests::picker_needs_confirmation_and_can_withdraw ... ignored, Runs the local egui picker on two synthetic Windows controls
+test network_menu::tests::a_lasting_permission_takes_its_own_tick ... ok
+test network_menu::tests::relay_consent_escape_and_backdrop_both_decline ... ok
+test network_menu::tests::relay_consent_requires_the_explicit_button_for_every_intent ... ok
+test network_menu::tests::room_adapter_selection_uses_the_new_port ... ok
+test network_menu::tests::unavailable_choices_never_show_the_private_code ... ok
+test phones::tests::trust_is_local_persistent_revocable_and_bound_to_one_password ... ok
+test platform::tests::the_mouse_lands_on_the_pixel_that_was_meant ... ok
+test platform::win::screen::a_native_frame_is_available ... ignored, requires an unlocked, interactive Windows desktop
+test platform::win::screen::the_computer_stays_awake_for_a_viewer ... ok
+test recent::tests::time_ago_reads_naturally ... ok
+test service::tests::a_companion_listener_requires_a_room_and_uses_a_separate_temporary_port ... ok
+test service::tests::a_retained_room_port_cannot_switch_to_desktop_or_the_next_room ... ok
+test service::tests::auto_p2p_does_not_expose_an_additional_tcp_listener_or_map_a_port ... ok
+test service::tests::network_choice_tracks_the_real_port_and_does_not_advertise_a_vpn_as_public ... ok
+test service::tests::outgoing_only_never_binds_tcp_or_requests_a_router_lease ... ok
+test service::tests::service_falls_back_when_the_port_is_busy_and_releases_the_socket_on_exit ... ok
+test service::tests::the_desktop_reports_live_adapters_without_waiting_for_router_discovery ... ok
+test service::tests::the_status_the_service_leaves_for_the_window_reads_back_the_same ... ok
+test spaces::guest_tests::files_dropped_on_the_picture_of_a_guest_travel_to_the_owner ... ok
+test spaces::plain_tests::a_drop_is_placed_in_the_picture_as_the_room_counts_it ... ok
+test spaces::plain_tests::dropped_things_are_sorted_into_what_goes_and_what_stays ... ok
+test spaces::plain_tests::keys_go_as_keys_and_letters_as_text ... ok
+test spaces::plain_tests::pasted_text_is_cut_between_characters_and_loses_its_last_line_break ... ok
+test spaces::plain_tests::the_guest_is_told_how_far_the_files_are_and_what_became_of_them ... ok
+test spaces::plain_tests::the_whole_window_fits_until_the_picture_is_enlarged ... ok
+test spaces::tests::a_menu_above_the_stage_stays_open ... ok
+test spaces::tests::control_prompt_requires_a_real_decision ... ignored, Uses a local native fixture window and an in-memory egui panel.
+test spaces::tests::dismissing_a_menu_cannot_click_or_focus_the_app ... ok
+test spaces::tests::the_picture_is_enlarged_and_moved_and_keeps_its_places ... ok
+test team_test::auto_six_concurrent_guests ... ignored, Six independent Windows child processes, each with a temporary local edit control
+test team_test::auto_windows_follow_members_and_require_consent ... ignored, Only temporary local Win32 controls, including per-guest child processes
+test team_test::fixture_process ... ignored, Only a helper for the selected-window tests
+test team_test::reopen_after_last_window_closes ... ignored, Reopen two temporary Windows controls in five successive rooms
+test team_test::session_slider_changes_and_persists_opacity ... ok
+test team_test::single_instance_failure_allows_a_different_guest_app ... ignored, Temporary local Win32 controls. Simulates a program that accepts only one instance.
+test team_test::stop_room_while_auto_window_is_starting ... ignored, Cancels a test-only local child launch before assignment
+test team_test::two_native_windows_and_attended_control ... ignored, Two temporary Win32 test windows only, no external service
+test vpn::tests::control_frames_validate_names_and_membership ... ok
+test vpn::tests::iroh_approval_and_packet_exchange ... ignored, requires the public iroh network, uses only synthetic IPv4 packets
+test vpn::tests::routes_only_member_addresses_and_local_broadcasts ... ok
+test vpn_adapter::tests::adapter_can_move_to_worker ... ok
+test vpn_adapter::tests::inbound_is_limited_to_own_address_and_local_broadcasts ... ok
+test vpn_adapter::tests::subnet_conflicts_include_specific_routes_but_not_default_routes ... ok
+test vpn_ui::tests::the_owner_deletes_an_open_network_after_one_question ... ok
+test widgets::glass_control_tests::glass_select_accepts_pointer_input_outside_the_parent_clip ... ok
+test widgets::glass_control_tests::glass_select_keyboard_can_reach_the_last_row_and_cancel ... ok
+test widgets::glass_control_tests::opacity_slider_clamps_and_supports_keyboard_endpoints ... ok
+test window_capture::client_pixels_skip_row_padding_and_keep_aspect_ratio ... ok
+test window_input::tests::a_drag_keeps_its_control_and_two_presses_make_a_double_click ... ignored, One temporary Win32 test window only
+test window_input::tests::a_key_is_translated_as_windows_would ... ok
+test window_input::tests::a_list_of_dropped_files_reads_as_windows_reads_it ... ok
+test window_input::tests::dropped_files_go_to_the_window_around_the_place_that_takes_them ... ignored, One temporary Win32 test window only
+test window_input::tests::fixture_process ... ignored, Only a helper for the window input tests
+test window_input::tests::maps_only_representable_client_and_wheel_positions ... ok
+test window_input::tests::the_wheel_carries_whole_notches_also_under_another_window ... ignored, One temporary Win32 test window only
+test window_input::tests::typed_text_can_be_deleted_and_modifiers_belong_to_the_remote_person ... ignored, One temporary Win32 test window only
+
+test result: ok. 68 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 3.77s
+

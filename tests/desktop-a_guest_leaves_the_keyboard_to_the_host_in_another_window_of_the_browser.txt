@@ -1,0 +1,7 @@
+
+running 1 test
+test covered_browser_test::a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser ... Opening in existing browser session.
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 10.71s
+

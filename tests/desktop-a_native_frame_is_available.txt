@@ -1,0 +1,7 @@
+
+running 1 test
+test platform::win::screen::a_native_frame_is_available ... Native frame (1024, 768), DXGI = true
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.03s
+

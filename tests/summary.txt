@@ -1,0 +1,45 @@
+Tests, 2026-12-25 17:55:12Z
+Caption : Microsoft Windows Server 2025 Datacenter
+Version : 10.0.26100
+Name                        : Microsoft Hyper-V Video
+CurrentHorizontalResolution : 1024
+CurrentVerticalResolution   : 768
+
+== Ordinary tests
+vitro_core (lib): test result: ok. 105 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.95s
+e2e (test): test result: ok. 55 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 23.34s
+vitro (bin): test result: ok. 68 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 3.77s
+
+== Tests that need a desktop, one by one
+auto_browser_test::automatic_guest_has_its_own_chromium_window: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 8.09s
+covered_browser_test::a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 10.71s
+covered_browser_test::a_guest_works_in_a_browser_that_other_windows_cover: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 6.42s
+native_window::access_tests::full_access_lists_the_open_windows_follows_them_and_binds_one_at_a_time: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.22s
+native_window::tests::picker_needs_confirmation_and_can_withdraw: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.59s
+platform::win::screen::a_native_frame_is_available: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.03s
+spaces::tests::control_prompt_requires_a_real_decision: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.15s
+team_test::auto_six_concurrent_guests: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.51s
+team_test::auto_windows_follow_members_and_require_consent: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.72s
+team_test::reopen_after_last_window_closes: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 1.83s
+team_test::single_instance_failure_allows_a_different_guest_app: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 1.29s
+team_test::stop_room_while_auto_window_is_starting: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 2.18s
+team_test::two_native_windows_and_attended_control: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.93s
+window_input::tests::a_drag_keeps_its_control_and_two_presses_make_a_double_click: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.14s
+window_input::tests::dropped_files_go_to_the_window_around_the_place_that_takes_them: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.08s
+window_input::tests::the_wheel_carries_whole_notches_also_under_another_window: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.08s
+window_input::tests::typed_text_can_be_deleted_and_modifiers_belong_to_the_remote_person: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.18s
+
+== The permanent code over the public iroh network
+computers::internet_code_and_access_outlive_a_restart: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 6.22s
+      code ready in 728.96ms
+      a whole visit without a question took 556.7561ms
+
+== A guest and the host in one browser, again and again
+chrome 159.0.8154.59
+  1: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 16.75s
+  2: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 16.84s
+  3: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 16.87s
+edge 159.0.4402.55
+  1: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 18.59s
+  2: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 17.24s
+  3: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 30.15s

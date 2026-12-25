@@ -1,0 +1,9 @@
+
+running 1 test
+test computers::internet_code_and_access_outlive_a_restart ... code ready in 3.8471569s
+code ready in 728.96ms
+a whole visit without a question took 556.7561ms
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 6.22s
+

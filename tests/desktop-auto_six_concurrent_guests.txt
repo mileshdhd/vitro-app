@@ -1,0 +1,49 @@
+
+running 1 test
+test team_test::auto_six_concurrent_guests ... 
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+test team_test::fixture_process ... ok
+
+test team_test::fixture_process ... ok
+test team_test::fixture_process ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered outtest team_test::fixture_process ... test team_test::fixture_process ... ok
+
+test result: ok
+test team_test::fixture_process ... 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out
+test result: ; finished in 0.38s
+
+test result: okokok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.38s
+
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.38s
+
+ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.37s
+
+. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.37s
+
+; finished in 0.39s
+
+test team_test::fixture_process ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.50s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.51s
+
+Six native test windows, first frames 192.9037ms, all six fields updated in 161.4665ms

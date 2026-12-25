@@ -1,0 +1,8 @@
+
+running 1 test
+test window_input::tests::dropped_files_go_to_the_window_around_the_place_that_takes_them ... 
+running 1 test
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.08s
+

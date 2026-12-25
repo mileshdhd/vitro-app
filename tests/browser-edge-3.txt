@@ -1,0 +1,11 @@
+
+running 2 tests
+test covered_browser_test::a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser ... Opening in existing browser session.
+ok
+test covered_browser_test::a_guest_works_in_a_browser_that_other_windows_cover ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 30.15s
+
+[6544:4560:1225/180153.092:ERROR:components\optimization_guide\core\model_execution\performance_class.cc:115] Edge LLM: Not supported on non Desktop SKU
+[4088:7596:1225/180210.101:ERROR:components\optimization_guide\core\model_execution\performance_class.cc:115] Edge LLM: Not supported on non Desktop SKU
+[4088:7596:1225/180213.401:ERROR:chrome\browser\task_manager\providers\fallback_task_provider.cc:126] Every renderer should have at least one task provided by a primary task provider. If a "Renderer" fallback task is shown, it is a bug. If you have repro steps, please file a new bug and tag it as a dependency of crbug.com/40528867.
