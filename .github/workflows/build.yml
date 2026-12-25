@@ -81,6 +81,7 @@ jobs:
           rm -rf results/check
           # Nobody gets a program that Defender takes away.
           if ! grep -q "^verdict: clean" results/defender.txt || ! grep -q "^Vitro.exe is there" results/defender.txt; then rm -f results/programs/*.exe; fi
+          { echo '```'; cat results/sha256.txt results/defender.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           sh ci/publish.sh results "ci-build-${GITHUB_REF_NAME}"
 
   tests:
@@ -109,4 +110,6 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: sh ci/publish.sh results "ci-tests-${GITHUB_REF_NAME}"
+        run: |
+          { echo '```'; cat results/tests/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          sh ci/publish.sh results "ci-tests-${GITHUB_REF_NAME}"
