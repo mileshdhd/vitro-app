@@ -1,0 +1,12 @@
+Vitro.exe: 25 libraries come later, 3 at the start with the flags 0x800
+at the start, but not on the list of those that may: none
+by itself: window opened, 64 libraries in use
+
+== 150 starts among 84 foreign libraries
+window after 0.27 s as a rule, 0.38 s at most
+starts without a window: 0 of 150
+foreign libraries that ran: none
+
+== The same without the protection
+window not opened, foreign libraries that ran: bcrypt.dll
+foreign libraries: kept out

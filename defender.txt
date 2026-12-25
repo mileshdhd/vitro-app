@@ -1,0 +1,106 @@
+Microsoft Defender, 2026-12-25 18:00:44Z
+
+== Before
+Caption : Microsoft Windows Server 2025 Datacenter
+Version : 10.0.26100
+AMServiceEnabled              : True
+AMRunningMode                 : Normal
+AMEngineVersion               : 1.1.26110.10
+AMProductVersion              : 4.18.26100.4
+AntivirusEnabled              : True
+RealTimeProtectionEnabled     : False
+OnAccessProtectionEnabled     : False
+IoavProtectionEnabled         : False
+BehaviorMonitorEnabled        : False
+AntivirusSignatureVersion     : 1.467.168.0
+AntivirusSignatureLastUpdated : 12/25/2026 8:23:36 AM
+MAPSReporting           : 0
+SubmitSamplesConsent    : 2
+CloudBlockLevel         : 0
+DisableBlockAtFirstSeen : True
+PUAProtection           : 0
+ExclusionPath           : {C:\, D:\}
+UpdateLogging: UpdateSessionGuid: 3251E9AB-6821-4C24-ABF6-B29E58863CA4
+Signature update started . . .
+
+Service Version: 4.18.26100.4
+Engine Version: 1.1.26110.10
+AntiSpyware Signature Version: 1.467.168.0
+AntiVirus Signature Version: 1.467.168.0
+Signature update finished.
+
+== After
+AMServiceEnabled              : True
+AMRunningMode                 : Normal
+AMEngineVersion               : 1.1.26110.10
+AMProductVersion              : 4.18.26110.10
+AntivirusEnabled              : True
+RealTimeProtectionEnabled     : False
+OnAccessProtectionEnabled     : False
+IoavProtectionEnabled         : False
+BehaviorMonitorEnabled        : False
+AntivirusSignatureVersion     : 1.467.168.0
+AntivirusSignatureLastUpdated : 12/25/2026 8:23:36 AM
+MAPSReporting           : 2
+SubmitSamplesConsent    : 1
+CloudBlockLevel         : 0
+DisableBlockAtFirstSeen : False
+PUAProtection           : 1
+ExclusionPath           : {C:\, D:\}
+
+== Scan on demand, nothing is changed
+eicar.com                                         68  275a021bbfb6  Virus:DOS/EICAR_Test_File
+Vitro-0.12.0-Windows-x64.zip              11,734,125  df6448581c15  clean
+Vitro-0.12.0-Windows-x64.exe              27,827,712  3eafbfe6ff9a  clean
+
+== As a person does it: real-time protection on, unpack, start
+AMServiceEnabled              : True
+AMRunningMode                 : Normal
+AMEngineVersion               : 1.1.26110.10
+AMProductVersion              : 4.18.26110.10
+AntivirusEnabled              : True
+RealTimeProtectionEnabled     : True
+OnAccessProtectionEnabled     : True
+IoavProtectionEnabled         : True
+BehaviorMonitorEnabled        : True
+AntivirusSignatureVersion     : 1.467.168.0
+AntivirusSignatureLastUpdated : 12/25/2026 8:23:36 AM
+MAPSReporting           : 2
+SubmitSamplesConsent    : 1
+CloudBlockLevel         : 0
+DisableBlockAtFirstSeen : False
+PUAProtection           : 1
+ExclusionPath           :
+---------------------------- MpCmdRunShowNetworkInfo() ------------------------------
+MpIsConnectedToInternet(): hr = 0, fIsConnectToInternet: true
+MpIsPaidNetwork(): hr = 0x1 (0 - S_OK, paid; 1 - S_FALSE, not paid; other - failure)
+-------------------------------------------------------------------------------------
+Last Successful MAPS connection: [12/25/2026 6:01:36 PM]
+ValidateMapsConnection successfully established a connection to MAPS
+test file under the real-time protection: taken away (file 3)
+Vitro-0.12.0-Windows-x64: after unpacking there (4096 bytes read), ran 25 s, then there (4096 bytes read)
+
+== 180 seconds later
+Vitro.exe                                 27,827,712  3eafbfe6ff9a  clean
+downloaded.exe                            27,827,712  3eafbfe6ff9a  clean
+
+== What Defender wrote down
+ThreatName : Virus:DOS/EICAR_Test_File
+SeverityID : 5
+IsActive   : False
+Resources  :
+InitialDetectionTime : 12/25/2026 6:01:55 PM
+ActionSuccess        : True
+ProcessName          : C:\Program Files\PowerShell\7\pwsh.exe
+Resources            : {file:_C:\Vitro-check\eicar-3.com}
+
+verdict: clean
+
+== After the VPN
+
+InitialDetectionTime : 12/25/2026 6:01:55 PM
+ProcessName          : C:\Program Files\PowerShell\7\pwsh.exe
+Resources            : {file:_C:\Vitro-check\eicar-3.com}
+
+
+Vitro.exe is there

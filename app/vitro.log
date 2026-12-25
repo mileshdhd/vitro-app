@@ -1,0 +1,7 @@
+2026-12-25 18:06:00Z Vitro 0.12.0 starting, renderer OpenGL
+2026-12-25 18:06:00Z TCP listener ready on port 47047 (requested 47047)
+2026-12-25 18:06:00Z the window could not be shown with OpenGL: egui_glow: OpenGL: egui_glow requires opengl 2.0+. 
+2026-12-25 18:06:00Z Vitro 0.12.0 starting, renderer wgpu
+2026-12-25 18:06:00Z TCP listener ready on port 47047 (requested 47047)
+2026-12-25 18:06:00Z window opened
+2026-12-25 18:06:17Z the window of Vitro VPN was started
