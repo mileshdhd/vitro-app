@@ -34,15 +34,41 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 </assembly>
 "#;
 
-/// Libraries that Windows has to look for. The linker's flag below covers them
-/// only where Vitro.exe itself asks: they need each other too, and a library
-/// without that flag which asks first gets a foreign file from beside Vitro.exe.
-/// In 0.11.1 that happened in about one start of a hundred. So they come at
-/// their first use, after `main` has said where libraries may come from. The
-/// others that the program is linked to are always kept ready by Windows, it
-/// never looks for them. ci/planted.py checks both.
-const LOADED_LATER: [&str; 11] =
-    ["bcrypt", "crypt32", "d3d11", "d3dcompiler_47", "dwmapi", "dxgi", "iphlpapi", "opengl32", "userenv", "uxtheme", "wtsapi32"];
+/// Every library that Vitro.exe is linked to, apart from kernel32 and ntdll,
+/// which each program has from the start. Windows loads such libraries before
+/// `main` runs, and beside the program is the first place where it looks. The
+/// linker's flag below covers what Vitro.exe itself asks for, but not what those
+/// libraries need in turn: with 0.11.1 a foreign cryptbase.dll was loaded at
+/// every start, because advapi32 hands one of its functions on to it. So all of
+/// them come at their first use, after `main` has said where libraries may come
+/// from. ci/planted.py checks that none is missing here.
+const LOADED_LATER: [&str; 25] = [
+    "advapi32",
+    "api-ms-win-core-winrt-error-l1-1-0",
+    "api-ms-win-core-winrt-l1-1-0",
+    "bcrypt",
+    "bcryptprimitives",
+    "combase",
+    "comdlg32",
+    "crypt32",
+    "d3d11",
+    "d3dcompiler_47",
+    "dwmapi",
+    "dxgi",
+    "gdi32",
+    "imm32",
+    "iphlpapi",
+    "ole32",
+    "oleaut32",
+    "opengl32",
+    "shell32",
+    "shlwapi",
+    "user32",
+    "userenv",
+    "uxtheme",
+    "ws2_32",
+    "wtsapi32",
+];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
