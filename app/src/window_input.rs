@@ -440,7 +440,7 @@ impl InputSink for WindowInput {
             let msg = if self.doubled(to, screen) { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN };
             let other = front::other(self.window.hwnd(), self.pid);
             let working = other.is_some() && front::working();
-            let _front = other.filter(|_| working).map(front::keep);
+            let kept = other.filter(|_| working).map(front::keep);
             if other.is_some() && self.chromium(to) {
                 // Active before the press, the window has less to rearrange
                 // after it. Windows reports the place of the real pointer to
@@ -451,7 +451,11 @@ impl InputSink for WindowInput {
                     std::thread::sleep(front::PAUSE);
                 }
             }
-            if self.settle(to) && self.send(to, msg, self.held(true), pos) {
+            let ready = self.settle(to);
+            if ready && kept.is_some() {
+                front::occupy(to.hwnd());
+            }
+            if ready && self.send(to, msg, self.held(true), pos) {
                 self.pressed = Some(to);
                 self.focus = Some(to);
             }
@@ -645,7 +649,7 @@ mod dropped {
 /// program in the background come to the front by itself.
 pub(crate) mod front {
     use windows::Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, LPARAM, WPARAM},
         System::{
             SystemInformation::GetTickCount,
             Threading::{AttachThreadInput, GetCurrentThreadId},
@@ -659,6 +663,10 @@ pub(crate) mod front {
     pub(crate) const WORKING_MS: u32 = 3000;
     /// How long a window of a browser takes to look like the active one.
     pub(super) const PAUSE: std::time::Duration = std::time::Duration::from_millis(30);
+
+    /// Empty messages for a pressed page, enough for a few milliseconds. A
+    /// queue takes ten thousand.
+    const QUEUED: usize = 400;
 
     /// Whether the person at this computer used the mouse or the keyboard in
     /// the last seconds. Messages of a remote person do not count here.
@@ -709,6 +717,19 @@ pub(crate) mod front {
         joined(unsafe { GetForegroundWindow() }, || unsafe {
             let _ = SetForegroundWindow(window);
         });
+    }
+
+    /// Gives the thread of a window something to read before it looks at the
+    /// mouse. A pressed page takes the mouse for itself. If the thread looked
+    /// at the mouse before `Kept` gives it back, the page would learn where the
+    /// real pointer is, without a button held there, and drop the selection
+    /// that the press began. Windows hands out posted messages before the mouse.
+    pub(super) fn occupy(window: HWND) {
+        for _ in 0..QUEUED {
+            if unsafe { PostMessageW(window, WM_NULL, WPARAM(0), LPARAM(0)) }.is_err() {
+                break;
+            }
+        }
     }
 
     /// The window keeps the front while this lives.

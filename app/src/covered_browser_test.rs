@@ -419,10 +419,11 @@ fn a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser() {
     // real mouse moves over any of its windows.
     host_types(" two");
     sleep(Duration::from_millis(150));
-    guest.to(200.0, 25.0);
-    guest.click();
-    browser.wait("a click ends the selection", |s| s.selected == 0);
+    let mut broken = 0;
     for attempt in 1.. {
+        guest.to(200.0, 25.0);
+        guest.click();
+        browser.wait("a click ends the selection", |s| s.selected == 0);
         guest.to(11.0, 20.0);
         guest.press();
         assert_eq!(in_front(), host, "the press took the front");
@@ -436,14 +437,17 @@ fn a_guest_leaves_the_keyboard_to_the_host_in_another_window_of_the_browser() {
         assert_eq!(in_front(), host, "the release took the front");
         sleep(Duration::from_millis(500));
         let page = state(browser.hwnd, "V").unwrap();
-        if page.selected == 10 {
+        if page.selected == 10 && attempt >= 6 {
             break;
         }
-        // The front changes twice during the press. Windows sometimes tells
-        // the pressed page then where the real pointer is, and the browser
-        // drops the selection. A person selects once more.
-        eprintln!("attempt {attempt}: no selection, the page tells {page:?}");
-        assert!(attempt < 3, "no selection with the pointer");
+        // The front changes twice during the press. If the browser looks at the
+        // mouse in between, the pressed page learns where the real pointer is
+        // and drops the selection.
+        if page.selected != 10 {
+            broken += 1;
+            eprintln!("attempt {attempt}: no selection, the page tells {page:?}");
+            assert!(broken < 3, "no selection with the pointer");
+        }
     }
     Browser::wait_for(host, "H", "the host types on", |s| s.text == "one two three");
     // The wheel needs neither.
