@@ -51,6 +51,10 @@ struct World {
     files_off: bool,
     no_sound: bool,
     sound_reads: u32,
+    /// The program takes files that are dropped on it.
+    takes_drops: bool,
+    /// What was dropped: the place, and each file with its content.
+    drops: Vec<((u16, u16), Vec<(String, Vec<u8>)>)>,
 }
 
 #[derive(Default)]
@@ -186,6 +190,12 @@ impl InputSink for FakeInput {
     }
     fn release_all(&mut self) {
         self.0.lock().unwrap().events.push("release".into());
+    }
+    fn drop_files(&mut self, x: u16, y: u16, paths: &[PathBuf]) -> bool {
+        let files = paths.iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(p).unwrap())).collect();
+        let mut w = self.0.lock().unwrap();
+        w.drops.push(((x, y), files));
+        w.takes_drops
     }
 }
 
@@ -442,6 +452,44 @@ impl Viewer {
         assert_eq!(told, path);
         (parent, ok, entries)
     }
+}
+
+/// A long way in front of a host: whatever is sent in either direction
+/// arrives `delay` later, as it does through the internet.
+fn far_away(to: std::net::SocketAddrV4, delay: Duration) -> std::net::SocketAddrV4 {
+    use std::io::{Read, Write};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = match listener.local_addr().unwrap() {
+        std::net::SocketAddr::V4(a) => a,
+        _ => unreachable!(),
+    };
+    std::thread::spawn(move || {
+        for near in listener.incoming().flatten() {
+            let Ok(far) = std::net::TcpStream::connect(to) else { continue };
+            for (mut from, mut into) in [(near.try_clone().unwrap(), far.try_clone().unwrap()), (far, near)] {
+                let _ = into.set_nodelay(true);
+                let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
+                std::thread::spawn(move || {
+                    let mut buf = vec![0u8; 64 * 1024];
+                    while let Ok(n @ 1..) = from.read(&mut buf) {
+                        if tx.send((Instant::now() + delay, buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                });
+                std::thread::spawn(move || {
+                    for (due, data) in rx {
+                        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                        if into.write_all(&data).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = into.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        }
+    });
+    addr
 }
 
 fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
@@ -1532,6 +1580,415 @@ mod rooms {
         no_desktop(h);
     }
 
+    /// Time from a key press of a guest to the changed picture of its room
+    /// window, in milliseconds: (median, worst) of forty presses at odd moments.
+    fn room_key_to_picture() -> (f64, f64) {
+        let h = host("desktop-only");
+        let target = Target::Direct(h.addr);
+        let (_room, password) = start(&h);
+        let guest = Remote::start(approve(&h, &target, &password, "guest"));
+        wait_for("guest joined", || guest.snapshot().is_some());
+        guest.command(Command::Open(true));
+        wait_for("the app shows", || lamp(&guest) == Some(false));
+        std::thread::sleep(Duration::from_millis(300));
+        let mut times = Vec::new();
+        for i in 0..40u64 {
+            // Not in step with any clock of the host.
+            std::thread::sleep(Duration::from_micros(41_000 + i * 7919 % 37_000));
+            let revision = guest.snapshot().unwrap().revision;
+            let lit = lamp(&guest).unwrap();
+            let t = Instant::now();
+            guest.input(revision, Msg::Key { code: LAMP_KEY, down: true });
+            while lamp(&guest) != Some(!lit) {
+                assert!(t.elapsed() < Duration::from_secs(5), "the lamp did not change");
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(|a, b| a.total_cmp(b));
+        (times[times.len() / 2], times[times.len() - 1])
+    }
+
+    #[test]
+    fn a_key_press_shows_on_the_room_picture_without_waiting_for_a_clock() {
+        let (median, worst) = room_key_to_picture();
+        println!("room: key to picture {median:.1} ms (worst {worst:.1} ms)");
+        assert!(median < 12.0, "a key press took {median:.1} ms to show in the room");
+    }
+
+    /// Pictures a second that a guest gets of a window that keeps moving.
+    fn room_moving_rate(fps: u32, delay: Duration) -> f64 {
+        vitro_core::room::set_frame_rate(fps);
+        let h = host("desktop-only");
+        let target = Target::Direct(if delay.is_zero() { h.addr } else { far_away(h.addr, delay) });
+        let app = Arc::new(Shared::default());
+        let opened = app.clone();
+        let (_room, password) = start_with_apps(&h, move |_| opened.clone());
+        let (tell, told) = mpsc::channel();
+        let guest = Remote::start_with(
+            approve(&h, &target, &password, "guest"),
+            Arc::new(move || {
+                let _ = tell.send(());
+            }),
+        );
+        wait_for("guest joined", || guest.snapshot().is_some());
+        guest.command(Command::Open(true));
+        wait_for("the app shows", || lamp(&guest) == Some(false));
+        // Something in the window moves all the time, faster than any frame rate.
+        let done = Arc::new(AtomicBool::new(false));
+        let (world, over) = (app.clone(), done.clone());
+        let mover = std::thread::spawn(move || {
+            while !over.load(Ordering::SeqCst) {
+                world.change(|w| w.pointer.0 = w.pointer.0.wrapping_add(331));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let revision = guest.snapshot().unwrap().revision;
+        let mut shown = 0;
+        let mut count = |time: Duration| {
+            let (t, mut pictures) = (Instant::now(), 0u32);
+            while t.elapsed() < time {
+                let _ = told.recv_timeout(Duration::from_millis(2));
+                let seq = guest.frame(revision).map_or(shown, |p| p.seq);
+                if seq != shown {
+                    shown = seq;
+                    pictures += 1;
+                }
+            }
+            pictures as f64 / t.elapsed().as_secs_f64()
+        };
+        count(Duration::from_millis(300));
+        let rate = count(Duration::from_millis(1500));
+        done.store(true, Ordering::SeqCst);
+        mover.join().unwrap();
+        assert!(!guest.closed());
+        rate
+    }
+
+    #[test]
+    fn a_moving_room_window_comes_at_the_chosen_rate() {
+        for fps in [30u32, 60, 120] {
+            let rate = room_moving_rate(fps, Duration::ZERO);
+            println!("room: {fps} a second chosen, {rate:.1} came");
+            assert!(rate > fps as f64 * 0.9 && rate < fps as f64 * 1.05, "{fps} a second chosen for the room: {rate:.1} came");
+        }
+        // 25 ms there and 25 ms back: two pictures on the way at a time
+        // would make 40 a second of it.
+        for fps in [60u32, 120] {
+            let rate = room_moving_rate(fps, Duration::from_millis(25));
+            println!("room: {fps} a second chosen over a way of 50 ms there and back, {rate:.1} came");
+            assert!(rate > fps as f64 * 0.85 && rate < fps as f64 * 1.05, "{fps} a second for the room over a long way: {rate:.1} came");
+        }
+        vitro_core::room::set_frame_rate(60);
+    }
+
+    #[test]
+    fn a_guest_drops_files_on_its_window_and_the_program_gets_them() {
+        use vitro_core::meeting::Sent;
+        let h = host("desktop-only");
+        let target = Target::Direct(h.addr);
+        let app = Arc::new(Shared::default());
+        let opened = app.clone();
+        let (_room, password) = start_with_apps(&h, move |_| opened.clone());
+        let guest = Remote::start(approve(&h, &target, &password, "guest"));
+        wait_for("guest joined", || guest.snapshot().is_some());
+        guest.command(Command::Open(true));
+        wait_for("the app shows", || lamp(&guest) == Some(false));
+        wait_for("the host says that it takes files", || guest.takes_files());
+        let revision = guest.snapshot().unwrap().revision;
+
+        // Three files of this computer: a small one, one of many pieces and an empty one.
+        let mine = temp_dir("guest-files");
+        std::fs::create_dir_all(&mine).unwrap();
+        let files = [("заметки.txt", "привет".as_bytes().to_vec()), ("big.bin", pattern(300_000, 7)), ("empty.dat", Vec::new())];
+        let paths: Vec<PathBuf> = files
+            .iter()
+            .map(|(name, data)| {
+                let path = mine.join(name);
+                std::fs::write(&path, data).unwrap();
+                path
+            })
+            .collect();
+        let all = |guest: &Remote, state: Sent, count: usize| {
+            let list = guest.sending();
+            list.len() == count && list.iter().all(|f| f.state == state)
+        };
+
+        // The program takes dropped files: it gets all three at once, at
+        // the place of the drop, and each is whole.
+        app.lock().unwrap().takes_drops = true;
+        assert!(guest.send_files(revision, (1000, 2000), paths.clone()));
+        wait_for("the program was given the files", || all(&guest, Sent::Given, 3));
+        let inbox = h.dir.join("inbox");
+        {
+            let w = app.lock().unwrap();
+            assert_eq!(w.drops.len(), 1, "one drop for the three files");
+            assert_eq!(w.drops[0].0, (1000, 2000));
+            let names = |list: &[(String, Vec<u8>)]| list.iter().map(|(name, data)| (name.clone(), data.len())).collect::<Vec<_>>();
+            let sent: Vec<(String, Vec<u8>)> = files.iter().map(|(name, data)| (name.to_string(), data.clone())).collect();
+            assert_eq!(names(&w.drops[0].1), names(&sent));
+            assert!(w.drops[0].1 == sent, "the program reads other bytes than were sent");
+        }
+        for (sent, (name, data)) in guest.sending().iter().zip(&files) {
+            assert_eq!((sent.name.as_str(), sent.size, sent.have), (*name, data.len() as u64, data.len() as u64));
+            assert_eq!(PathBuf::from(&sent.place), inbox.join(name), "the guest is told where the file lies");
+            assert!(&std::fs::read(&sent.place).unwrap() == data, "{name} lies changed in the folder");
+        }
+        // The person at the host finds each file in the journal.
+        let arrived: Vec<String> = h
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                HostEvent::File { name, taken: false } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(arrived, ["заметки.txt", "big.bin", "empty.dat"]);
+
+        // A program that does not take dropped files: the file is kept in
+        // the folder, under a name that is free, and the guest is told so.
+        guest.forget_sent();
+        app.lock().unwrap().takes_drops = false;
+        assert!(guest.send_files(revision, (5, 6), vec![paths[0].clone()]));
+        wait_for("the file is kept", || all(&guest, Sent::Kept, 1));
+        assert_eq!(PathBuf::from(&guest.sending()[0].place), inbox.join("заметки (2).txt"));
+        assert_eq!(app.lock().unwrap().drops.len(), 2, "the program was asked and did not take it");
+
+        // A drop on a view that is no longer shown reaches no program.
+        guest.forget_sent();
+        app.lock().unwrap().takes_drops = true;
+        assert!(guest.send_files(revision + 1, (5, 6), vec![paths[2].clone()]));
+        wait_for("the file is kept", || all(&guest, Sent::Kept, 1));
+        assert_eq!(app.lock().unwrap().drops.len(), 2);
+
+        // The person at the host switched files off: nothing is written.
+        guest.forget_sent();
+        h.world.lock().unwrap().files_off = true;
+        let before = std::fs::read_dir(&inbox).unwrap().count();
+        assert!(guest.send_files(revision, (5, 6), vec![paths[1].clone(), paths[0].clone()]));
+        wait_for("the files are refused", || all(&guest, Sent::Refused, 2));
+        assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), before);
+        assert_eq!(app.lock().unwrap().drops.len(), 2);
+
+        // A file that is not there fails alone; the one after it arrives.
+        guest.forget_sent();
+        h.world.lock().unwrap().files_off = false;
+        assert!(guest.send_files(revision, (7, 8), vec![mine.join("gone.txt"), paths[0].clone()]));
+        wait_for("one failed and one was given", || {
+            let list = guest.sending();
+            list.len() == 2 && list[0].state == Sent::Failed && list[1].state == Sent::Given
+        });
+        assert_eq!(app.lock().unwrap().drops.last().unwrap().1.len(), 1);
+        // The same when it is the last file of the drop that is not there:
+        // the first one still goes to the program, and at this drop's place.
+        guest.forget_sent();
+        assert!(guest.send_files(revision, (9, 10), vec![paths[0].clone(), mine.join("gone.txt")]));
+        wait_for("one was given and one failed", || {
+            let list = guest.sending();
+            list.len() == 2 && list[0].state == Sent::Given && list[1].state == Sent::Failed
+        });
+        {
+            let w = app.lock().unwrap();
+            let last = w.drops.last().unwrap();
+            assert_eq!((last.0, last.1.len()), ((9, 10), 1));
+        }
+        // Two drops, one right after the other: the files do not mix.
+        guest.forget_sent();
+        let before = app.lock().unwrap().drops.len();
+        assert!(guest.send_files(revision, (11, 12), vec![paths[1].clone(), paths[0].clone()]));
+        assert!(guest.send_files(revision, (13, 14), vec![paths[2].clone()]));
+        wait_for("both drops were given", || all(&guest, Sent::Given, 3));
+        {
+            let w = app.lock().unwrap();
+            let places: Vec<((u16, u16), Vec<&str>)> =
+                w.drops[before..].iter().map(|(at, files)| (*at, files.iter().map(|(name, _)| name.as_str()).collect())).collect();
+            assert_eq!(places.len(), 2);
+            assert_eq!(places[0].0, (11, 12));
+            assert_eq!(places[0].1.len(), 2);
+            // It is the third copy of this file in the folder.
+            assert_eq!(places[1], ((13, 14), vec!["empty (3).dat"]));
+        }
+        // The mouse and the keyboard were not disturbed by any of it.
+        assert!(!guest.closed());
+        guest.input(revision, Msg::Key { code: LAMP_KEY, down: true });
+        wait_for("the lamp is lit", || lamp(&guest) == Some(true));
+        let _ = std::fs::remove_dir_all(&mine);
+    }
+
+    #[test]
+    fn a_file_on_its_way_does_not_hold_up_the_keyboard() {
+        use vitro_core::meeting::Sent;
+        let h = host("desktop-only");
+        // The guest is far away: 25 ms each way.
+        let target = Target::Direct(far_away(h.addr, Duration::from_millis(25)));
+        let app = Arc::new(Shared::default());
+        let opened = app.clone();
+        let (_room, password) = start_with_apps(&h, move |_| opened.clone());
+        let guest = Remote::start(approve(&h, &target, &password, "guest"));
+        wait_for("guest joined", || guest.snapshot().is_some());
+        guest.command(Command::Open(true));
+        wait_for("the app shows", || lamp(&guest) == Some(false));
+        wait_for("the host says that it takes files", || guest.takes_files());
+        let revision = guest.snapshot().unwrap().revision;
+        // The longest of eight key presses, from the press to the changed picture.
+        let presses = |guest: &Remote| {
+            (0..8)
+                .map(|_| {
+                    let lit = lamp(guest);
+                    let t = Instant::now();
+                    guest.input(revision, Msg::Key { code: LAMP_KEY, down: true });
+                    wait_for("the lamp changes", || lamp(guest) != lit);
+                    t.elapsed().as_secs_f64() * 1000.0
+                })
+                .fold(0.0, f64::max)
+        };
+        let alone = presses(&guest);
+
+        let mine = temp_dir("guest-big");
+        let data = pattern(3_000_000, 3);
+        let path = mine.join("big.bin");
+        std::fs::write(&path, &data).unwrap();
+        app.lock().unwrap().takes_drops = true;
+        let started = Instant::now();
+        assert!(guest.send_files(revision, (1, 1), vec![path]));
+        wait_for("the file is on its way", || guest.sending()[0].have > 0);
+        let with_file = presses(&guest);
+        assert_eq!(guest.sending()[0].state, Sent::Running, "the presses were made while the file was on its way");
+        wait_for("the file arrived", || guest.sending()[0].state == Sent::Given);
+        let took = started.elapsed().as_secs_f64();
+        assert!(std::fs::read(&guest.sending()[0].place).unwrap() == data, "the file arrived changed");
+        eprintln!(
+            "key to picture over a 50 ms round trip: {alone:.1} ms alone, {with_file:.1} ms with a file on its way ({:.2} MB/s)",
+            data.len() as f64 / 1e6 / took
+        );
+        assert!(with_file < alone + 40.0, "a file held up the keyboard: {with_file:.1} ms instead of {alone:.1} ms");
+        // The file is not slower than the way allows by much.
+        assert!(took < 4.5, "3 MB took {took:.1} s");
+        let _ = std::fs::remove_dir_all(&mine);
+    }
+
+    #[test]
+    fn a_window_is_told_of_a_new_picture_and_gets_only_what_changed() {
+        let h = host("desktop-only");
+        let target = Target::Direct(h.addr);
+        let (_room, password) = start(&h);
+        let (tell, told) = mpsc::channel();
+        let guest = Remote::start_with(
+            approve(&h, &target, &password, "guest"),
+            Arc::new(move || {
+                let _ = tell.send(());
+            }),
+        );
+        wait_for("guest joined", || guest.snapshot().is_some());
+        guest.command(Command::Open(true));
+        wait_for("the app shows", || lamp(&guest) == Some(false));
+        // Let the sharpening of the still picture pass.
+        std::thread::sleep(Duration::from_millis(900));
+        let revision = guest.snapshot().unwrap().revision;
+        // A window that shows nothing gets the whole picture.
+        let first = guest.update(revision, None).unwrap();
+        assert!(first.whole && first.parts.len() == 1 && (first.width, first.height) == (W, H));
+        let mut screen = first.parts[0].rgba.clone();
+        let mut shown = first.seq;
+        assert!(guest.update(revision, Some(shown)).is_none());
+        while told.try_recv().is_ok() {}
+
+        guest.input(revision, Msg::Key { code: LAMP_KEY, down: true });
+        let next = loop {
+            told.recv_timeout(Duration::from_secs(5)).expect("no word of the new picture");
+            if let Some(update) = guest.update(revision, Some(shown)) {
+                break update;
+            }
+        };
+        // The lamp is 40 by 40 pixels and lies in four tiles of 64 by 64.
+        let area: usize = next.parts.iter().map(|p| p.width * p.height).sum();
+        assert!(!next.whole && area > 0 && area <= 128 * 128, "{area} pixels came for the lamp");
+        fn paste(update: vitro_core::meeting::Update, screen: &mut [u8]) -> u64 {
+            assert!(!update.whole);
+            for part in &update.parts {
+                for (row, line) in part.rgba.chunks_exact(part.width * 4).enumerate() {
+                    let at = ((part.y + row) * W + part.x) * 4;
+                    screen[at..at + line.len()].copy_from_slice(line);
+                }
+            }
+            update.seq
+        }
+        shown = paste(next, &mut screen);
+        // The parts, laid over what the window had, give the picture as the
+        // connection holds it (a later sharpening included).
+        loop {
+            let picture = guest.frame(revision).unwrap();
+            match guest.update(revision, Some(shown)) {
+                Some(update) => shown = paste(update, &mut screen),
+                None if picture.seq == shown => {
+                    let expected: Vec<u8> = picture.data.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+                    assert!(screen == expected, "the window does not show the picture of the connection");
+                    assert!(lit(&picture));
+                    break;
+                }
+                None => {}
+            }
+        }
+        // A window that lost its copy gets the whole picture again.
+        assert!(guest.update(revision, None).unwrap().whole);
+    }
+
+    #[test]
+    fn a_guest_gets_the_long_list_of_host_windows_and_keeps_it_over_tcp() {
+        use vitro_core::room::MAX_WINDOWS;
+        let h = host("desktop-only");
+        let target = Target::Direct(h.addr);
+        let room = Room::native("host");
+        let password = h.state.start_room(room.clone()).unwrap();
+        let guest = Remote::start(approve(&h, &target, &password, "guest"));
+        wait_for("guest joined", || guest.snapshot().is_some());
+        let id = guest.snapshot().unwrap().me;
+        // The guest saw that the host is of this version and answered.
+        wait_for("the guest said what it can do", || room.modern(id));
+        let make = || -> vitro_core::room::ProgramFactory {
+            let dir = h.dir.join("windows-test");
+            Arc::new(move || {
+                let s = Arc::new(Shared::default());
+                s.change(|w| w.still = true);
+                let dir = dir.clone();
+                let app: vitro_core::room::Factory = Arc::new(move |_| Ok(Arc::new(FakePlatform { s: s.clone(), waits: true, dir: dir.clone() })));
+                app
+            })
+        };
+        let windows: Vec<u64> =
+            (0..MAX_WINDOWS).map(|n| room.allow_window(id, &format!("Окно {n}: длинное название открытой вкладки"), make()).unwrap()).collect();
+        wait_for("the whole list arrives", || guest.snapshot().unwrap().programs.len() == MAX_WINDOWS);
+        assert!(guest.snapshot().unwrap().programs.iter().all(|p| p.window && !p.running));
+        guest.command(Command::UseProgram(windows[3]));
+        wait_for("the chosen window shows", || lamp(&guest) == Some(false));
+        // The state changes many times. The list does not travel again, and
+        // the guest still has all of it.
+        let revision = guest.snapshot().unwrap().revision;
+        for i in 0..20u16 {
+            guest.input(revision, Msg::Mouse { x: i * 900, y: 700 });
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        guest.command(Command::Minimize(true));
+        wait_for("minimized", || guest.snapshot().unwrap().minimized);
+        guest.command(Command::Minimize(false));
+        wait_for("the list is whole after many changes", || {
+            let s = guest.snapshot().unwrap();
+            !s.minimized && s.programs.len() == MAX_WINDOWS && s.programs.iter().filter(|p| p.active).map(|p| p.id).eq([windows[3]])
+        });
+        room.rename_program(id, windows[3], "Другая вкладка");
+        wait_for("the new title arrives", || {
+            let s = guest.snapshot().unwrap();
+            s.window.as_deref() == Some("Другая вкладка") && s.programs.iter().any(|p| p.id == windows[3] && p.name == "Другая вкладка")
+        });
+        room.revoke_program(id, windows[0]);
+        wait_for("a closed window leaves the list", || guest.snapshot().unwrap().programs.len() == MAX_WINDOWS - 1);
+        assert!(!guest.closed());
+        h.state.stop_room();
+        wait_for("the guest is disconnected", || guest.closed());
+    }
+
     #[test]
     fn six_guests_share_one_tcp_room() {
         let h = host("desktop-only");
@@ -2313,11 +2770,68 @@ fn key_to_picture(waits: bool, fps: u8) -> (f64, f64) {
     (times[times.len() / 2], times[times.len() - 1])
 }
 
+/// Pictures a second that reach the viewer while the screen keeps moving.
+fn moving_rate(waits: bool, fps: u8, delay: Duration) -> f64 {
+    let h = host_with("pw2345", waits);
+    let addr = if delay.is_zero() { h.addr } else { far_away(h.addr, delay) };
+    let mut v = Viewer::new(connect(&Target::Direct(addr), "pw2345", &no_server()).unwrap());
+    v.session.send(Msg::Settings { quality: 1, fps });
+    v.until("first picture", |v| v.frames >= 1);
+    // Something on the screen moves all the time, faster than any frame rate.
+    let (world, done) = (h.world.clone(), Arc::new(AtomicBool::new(false)));
+    let over = done.clone();
+    let mover = std::thread::spawn(move || {
+        while !over.load(Ordering::SeqCst) {
+            world.change(|_| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    // The rate that was asked for is in force after a moment.
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_millis(300) {
+        v.pump();
+        let _ = v.woken.recv_timeout(Duration::from_millis(2));
+    }
+    let (from, t) = (v.session.stats.frames.load(Ordering::Relaxed), Instant::now());
+    while t.elapsed() < Duration::from_millis(1500) {
+        v.pump();
+        let _ = v.woken.recv_timeout(Duration::from_millis(2));
+    }
+    let rate = v.session.stats.frames.load(Ordering::Relaxed).wrapping_sub(from) as f64 / t.elapsed().as_secs_f64();
+    done.store(true, Ordering::SeqCst);
+    mover.join().unwrap();
+    assert!(v.closed.is_none());
+    rate
+}
+
+#[test]
+fn a_moving_screen_comes_at_the_rate_that_was_asked_for() {
+    for fps in [30u8, 60, 120] {
+        let (told, asked) = (moving_rate(true, fps, Duration::ZERO), moving_rate(false, fps, Duration::ZERO));
+        println!("{fps} a second asked: a screen that tells sent {told:.1}, a screen that is asked sent {asked:.1}");
+        for (kind, rate) in [("reports its changes", told), ("has to be asked", asked)] {
+            assert!(rate > fps as f64 * 0.9 && rate < fps as f64 * 1.05, "{fps} a second from a screen that {kind}: {rate:.1}");
+        }
+    }
+    // More than the most is not given, whatever is asked.
+    let most = moving_rate(true, 250, Duration::ZERO);
+    assert!(most > 108.0 && most < 126.0, "250 a second asked: {most:.1}");
+}
+
+#[test]
+fn a_long_way_does_not_lower_the_rate() {
+    // 25 ms there and 25 ms back: two pictures on the way at a time would
+    // make 40 a second of it.
+    let far = moving_rate(true, 120, Duration::from_millis(25));
+    println!("120 a second asked over a way of 50 ms there and back: {far:.1} came");
+    assert!(far > 105.0 && far < 126.0, "120 a second over a long way: {far:.1}");
+}
+
 #[test]
 fn a_key_press_shows_on_the_picture_without_waiting_for_the_frame_clock() {
     // The slower the frame clock, the more a wait for its next tick would
     // show: at 15 frames a second a tick is 67 ms apart.
-    for fps in [15u8, 30, 60] {
+    for fps in [15u8, 30, 60, 120] {
         let tick = 1000.0 / fps as f64;
         let (asked, asked_worst) = key_to_picture(false, fps);
         let (told, told_worst) = key_to_picture(true, fps);

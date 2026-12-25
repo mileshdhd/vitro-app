@@ -69,6 +69,8 @@ fn is_zero(n: &u64) -> bool {
 }
 
 pub const MAX_RECENT: usize = 12;
+/// The frame rates that the settings offer.
+pub const FRAME_RATES: [u8; 4] = [15, 30, 60, 120];
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -99,6 +101,9 @@ pub struct Settings {
     pub member_name: String,
     pub ghost_opacity: u8,
     pub allow_control_requests: bool,
+    /// Team work: every guest may work in any window that the owner has
+    /// open, without a question for each. The owner switched it on.
+    pub team_full_access: bool,
     pub port: u16,
     pub upnp: bool,
     pub manual_forward: bool,
@@ -113,6 +118,8 @@ pub struct Settings {
     pub autostart: bool,
     /// 0 economy, 1 balanced, 2 sharp.
     pub quality: u8,
+    /// Pictures a second: what this computer asks of the one it controls,
+    /// and the most that its own rooms capture.
     pub fps: u8,
     /// Send real key presses instead of typed characters.
     pub raw_keys: bool,
@@ -156,6 +163,7 @@ impl Default for Settings {
             member_name: String::new(),
             ghost_opacity: 35,
             allow_control_requests: true,
+            team_full_access: false,
             port: code::DEFAULT_PORT,
             upnp: true,
             manual_forward: false,
@@ -354,7 +362,7 @@ impl Settings {
         self.quality = self.quality.min(2);
         self.ghost_opacity = self.ghost_opacity.min(85);
         self.member_name = vitro_core::msg::clean_name(&self.member_name, 22);
-        if ![15, 30, 60].contains(&self.fps) {
+        if !FRAME_RATES.contains(&self.fps) {
             self.fps = 30;
         }
         // A password stored by version 0.1 becomes a verifier here; the old
@@ -590,6 +598,10 @@ mod tests {
         let fixed = store.load();
         assert_eq!(fixed.id.len(), 9);
         assert_eq!((fixed.port, fixed.fps, fixed.quality), (code::DEFAULT_PORT, 30, 2));
+        for (fps, kept) in [(15, 15), (30, 30), (60, 60), (120, 120), (90, 30), (144, 30), (0, 30)] {
+            std::fs::write(dir.join("config.json"), format!(r#"{{"fps":{fps}}}"#)).unwrap();
+            assert_eq!(store.load().fps, kept, "a frame rate of {fps} in the file");
+        }
         assert!(unhex::<16>(&fixed.owner).is_some());
         assert!(!fixed.tray && fixed.ask_before && fixed.sound && fixed.clipboard, "missing settings keep their defaults");
         let old = serde_json::from_str::<Settings>(r#"{"tray":true,"ask_before":false,"fps":30}"#).unwrap();

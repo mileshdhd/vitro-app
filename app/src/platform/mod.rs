@@ -364,6 +364,23 @@ pub fn bench_drops() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Where the mouse is over the window of `ctx`, in the points of that window.
+/// A window hears of no mouse movement while a file is dragged over it from
+/// another program, so the place of a drop is asked from the system.
+pub fn pointer_now(ctx: &egui::Context) -> Option<egui::Pos2> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+        // The client area on the screen, in points, and the pixels of a point.
+        let (inner, scale) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point));
+        let mut at = POINT::default();
+        if let (Some(inner), true) = (inner, scale > 0. && unsafe { GetCursorPos(&mut at) }.is_ok()) {
+            return Some(egui::pos2(at.x as f32 / scale - inner.left(), at.y as f32 / scale - inner.top()));
+        }
+    }
+    ctx.input(|i| i.pointer.latest_pos())
+}
+
 pub fn can_pick_files() -> bool {
     cfg!(windows) || cfg!(debug_assertions)
 }

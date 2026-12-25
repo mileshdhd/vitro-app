@@ -930,7 +930,7 @@ impl Session {
     }
 }
 
-fn note_card(ui: &Ui, l: &Look, area: Rect, glyph: &str, tint: Color32, title: &str, why: &str) {
+pub(crate) fn note_card(ui: &Ui, l: &Look, area: Rect, glyph: &str, tint: Color32, title: &str, why: &str) {
     let width = (area.width() - 40.0).clamp(220.0, 470.0);
     let (pad, mark) = (20.0, 44.0);
     let wrap = width - pad * 2.0 - mark;

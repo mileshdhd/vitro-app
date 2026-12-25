@@ -191,8 +191,12 @@ pub fn open(ip: Ipv4Addr) -> Result<Adapter, String> {
     let exists = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
     let reservation = unsafe { OwnedHandle::from_raw_handle(mutex.0) };
     let mut existing = NET_LUID_LH::default();
-    if exists || unsafe { ConvertInterfaceAliasToLuid(NAME, &mut existing) == ERROR_SUCCESS } {
-        return Err("Адаптер Vitro Network уже существует. Закройте предыдущую сеть Vitro.".into());
+    if exists {
+        return Err("Сеть Vitro уже открыта в другом окне Vitro VPN на этом компьютере. Удалите её там или закройте то окно.".into());
+    }
+    if unsafe { ConvertInterfaceAliasToLuid(NAME, &mut existing) == ERROR_SUCCESS } {
+        return Err("В Windows уже есть адаптер Vitro Network, и он не принадлежит открытому окну Vitro VPN. Закройте все окна Vitro и повторите. Если адаптер остался, удалите его в «Диспетчере устройств» в разделе «Сетевые адаптеры» или перезагрузите компьютер."
+            .into());
     }
     check_subnet(ip)?;
     let api = Api::load()?;

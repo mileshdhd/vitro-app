@@ -1,5 +1,8 @@
 //! Only the host sees the list of local windows. A remote command never
 //! supplies a handle, class, process id or window title to this module.
+//! One exception is the host's own standing choice, [`OpenAccess`]: then the
+//! titles of the host's windows go to the guests, who choose among them by
+//! a number that the host made.
 #[path = "window_launch.rs"]
 mod launch;
 use crate::theme::{self, icons};
@@ -13,16 +16,17 @@ use egui_phosphor::regular as icon;
 pub(crate) use launch::drain;
 use launch::{Plan, Ticket};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
+    time::{Duration, Instant},
 };
 use vitro_core::{
     msg::clean_name,
-    room::{Room, Snapshot, MAX_PROGRAMS},
+    room::{Factory, ProgramFactory, Room, Snapshot, MAX_PROGRAMS},
     session::{ClipboardPort, InputSink, Platform, ScreenSource},
 };
 use windows::{
@@ -54,7 +58,25 @@ impl Candidate {
         HWND(self.handle as _)
     }
 }
+/// Wine reports every process as elevated and has no cloaked windows. The
+/// tests that send messages to their own expendable windows run there too.
+/// A test sets the switch itself, or the person who runs the tests under
+/// Wine sets the variable `VITRO_TEST_LENIENT` for all of them.
+#[cfg(test)]
+pub(crate) static LENIENT: AtomicBool = AtomicBool::new(false);
+fn lenient() -> bool {
+    #[cfg(test)]
+    {
+        static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        return LENIENT.load(Ordering::Relaxed) || *ASKED.get_or_init(|| std::env::var_os("VITRO_TEST_LENIENT").is_some());
+    }
+    #[cfg(not(test))]
+    false
+}
 fn ordinary_process(pid: u32) -> bool {
+    if lenient() {
+        return true;
+    }
     unsafe {
         let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
         let mut token = HANDLE::default();
@@ -79,15 +101,21 @@ fn ordinary_process(pid: u32) -> bool {
 }
 
 fn available(hwnd: HWND) -> bool {
+    shown(hwnd, false)
+}
+// A minimized window has no picture. It can be named in a list all the same.
+fn shown(hwnd: HWND, minimized: bool) -> bool {
     unsafe {
         let mut hidden = 0u32;
         IsWindowVisible(hwnd).as_bool()
-            && !IsIconic(hwnd).as_bool()
-            && DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut hidden as *mut u32).cast(), 4).is_ok()
-            && hidden == 0
+            && (minimized || !IsIconic(hwnd).as_bool())
+            && (lenient() || (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut hidden as *mut u32).cast(), 4).is_ok() && hidden == 0))
     }
 }
 pub(crate) fn describe(hwnd: HWND) -> Option<Candidate> {
+    inspect(hwnd, false)
+}
+fn inspect(hwnd: HWND, minimized: bool) -> Option<Candidate> {
     unsafe {
         let mut pid = 0;
         let tid = GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -96,7 +124,7 @@ pub(crate) fn describe(hwnd: HWND) -> Option<Candidate> {
             || pid == std::process::id()
             || hwnd == GetShellWindow()
             || GetAncestor(hwnd, GA_ROOT) != hwnd
-            || !available(hwnd)
+            || !shown(hwnd, minimized)
             || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0
             || GetWindow(hwnd, GW_OWNER).is_ok()
             || IsHungAppWindow(hwnd).as_bool()
@@ -134,17 +162,22 @@ pub(crate) fn describe(hwnd: HWND) -> Option<Candidate> {
     }
 }
 pub(crate) fn choices() -> Vec<Candidate> {
+    windows(false)
+}
+// The windows of ordinary programs, from the front one to the back one.
+fn windows(minimized: bool) -> Vec<Candidate> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
-        if let Some(item) = describe(hwnd) {
-            unsafe {
-                (*(data.0 as *mut Vec<Candidate>)).push(item);
+        unsafe {
+            let (list, minimized) = &mut *(data.0 as *mut (Vec<Candidate>, bool));
+            if let Some(item) = inspect(hwnd, *minimized) {
+                list.push(item);
             }
         }
         BOOL(1)
     }
-    let mut list = Vec::new();
-    let _ = unsafe { EnumWindows(Some(collect), LPARAM((&mut list as *mut Vec<Candidate>) as isize)) };
-    list
+    let mut found = (Vec::new(), minimized);
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM((&mut found as *mut (Vec<Candidate>, bool)) as isize)) };
+    found.0
 }
 
 pub(crate) struct Target {
@@ -310,7 +343,7 @@ impl Windows {
         if self.automatic()
             || self.targets.contains_key(&id)
             || !self.prepared.as_ref().is_some_and(|selected| selected.same_program(&plan))
-            || room.programs(id).iter().any(|p| p.name.eq_ignore_ascii_case(&clean_name(plan.name(), 96)))
+            || room.programs(id).iter().any(|p| !p.window && p.name.eq_ignore_ascii_case(&clean_name(plan.name(), 96)))
         {
             return Err(io::Error::other("Unavailable program"));
         }
@@ -736,7 +769,8 @@ impl Windows {
                 regular(13.),
                 l.pal.text2,
             );
-            let programs = r.programs(recipient);
+            // The windows that full access lists are not part of this list.
+            let programs: Vec<_> = r.programs(recipient).into_iter().filter(|p| !p.window).collect();
             if !programs.is_empty() {
                 ui.add_space(8.);
                 caption(ui, l, &format!("{}   {} / {}", t("Разрешено", "Allowed"), programs.len(), MAX_PROGRAMS));
@@ -806,14 +840,22 @@ impl Windows {
                 self.chosen = None;
                 self.prepared = None;
             }
-            if !r.programs(recipient).is_empty() {
+            let listed = r.programs(recipient);
+            if !listed.is_empty() {
                 ui.add_space(9.);
                 label(
                     ui,
-                    t(
-                        "У гостя есть список программ. Для назначения одного окна сначала отзовите доступ на вкладке «По списку».",
-                        "Revoke this guest’s allowed apps before assigning one window.",
-                    ),
+                    if listed.iter().all(|p| p.window) {
+                        t(
+                            "У гостя полный доступ: он сам выбирает окно. Чтобы назначить одно окно, выключите полный доступ.",
+                            "This guest has full access and chooses a window alone. Switch full access off to assign one window.",
+                        )
+                    } else {
+                        t(
+                            "У гостя есть список программ. Для назначения одного окна сначала отзовите доступ на вкладке «По списку».",
+                            "Revoke this guest’s allowed apps before assigning one window.",
+                        )
+                    },
                     regular(14.),
                     l.pal.text2,
                 );
@@ -940,7 +982,7 @@ impl Windows {
                 && self
                     .prepared
                     .as_ref()
-                    .is_some_and(|plan| r.programs(recipient).iter().any(|p| p.name.eq_ignore_ascii_case(&clean_name(plan.name(), 96))));
+                    .is_some_and(|plan| r.programs(recipient).iter().any(|p| !p.window && p.name.eq_ignore_ascii_case(&clean_name(plan.name(), 96))));
             let confirm = if duplicate {
                 t("Уже в списке", "Already allowed")
             } else if self.catalog {
@@ -1007,6 +1049,176 @@ impl Windows {
         }
         self.notice(ui, l);
     }
+}
+
+/// The standing permission of the host: a guest works in any window that
+/// the host has open and chooses it without a question to the host. A
+/// thread of its own keeps the list of each guest equal to the open windows,
+/// also while the window of Vitro is minimized.
+pub(crate) struct OpenAccess {
+    on: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    // Guests that the host took out of the permission.
+    barred: Arc<Mutex<BTreeSet<u64>>>,
+}
+
+impl OpenAccess {
+    // The list follows a new window or another title within this time.
+    const ROUND: Duration = Duration::from_millis(700);
+
+    pub(crate) fn start(room: Arc<Room>, on: bool) -> Self {
+        let access = Self { on: Arc::new(AtomicBool::new(on)), stop: Arc::new(AtomicBool::new(false)), barred: Arc::default() };
+        let (on, stop, barred) = (access.on.clone(), access.stop.clone(), access.barred.clone());
+        let _ = std::thread::Builder::new().name("vitro-open-access".into()).spawn(move || {
+            let mut given = Given::default();
+            while !stop.load(Ordering::Acquire) && !room.stopped() {
+                let barred = barred.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                given.round(&room, on.load(Ordering::Acquire), &barred);
+                let until = Instant::now() + Self::ROUND;
+                // A change of the permission takes effect at once.
+                let was = on.load(Ordering::Acquire);
+                while Instant::now() < until && !stop.load(Ordering::Acquire) && on.load(Ordering::Acquire) == was {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            given.round(&room, false, &BTreeSet::new());
+        });
+        access
+    }
+
+    pub(crate) fn enabled(&self) -> bool {
+        self.on.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set(&self, on: bool) {
+        self.on.store(on, Ordering::Release);
+    }
+
+    pub(crate) fn barred(&self, guest: u64) -> bool {
+        self.barred.lock().unwrap_or_else(|e| e.into_inner()).contains(&guest)
+    }
+
+    pub(crate) fn bar(&self, guest: u64, barred: bool) {
+        let mut list = self.barred.lock().unwrap_or_else(|e| e.into_inner());
+        if barred {
+            list.insert(guest);
+        } else {
+            list.remove(&guest);
+        }
+    }
+}
+
+impl Drop for OpenAccess {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+// What the permission has put into the lists: per guest and window, the
+// number of the entry and the window as it was seen last.
+#[derive(Default)]
+struct Given(BTreeMap<u64, BTreeMap<isize, (u64, Candidate)>>);
+
+impl Given {
+    fn round(&mut self, room: &Room, on: bool, barred: &BTreeSet<u64>) {
+        let guests: Vec<u64> = if on {
+            room.snapshot(room.owner())
+                .map(|s| s.people.iter().map(|p| p.id).filter(|id| *id != room.owner() && !barred.contains(id)).collect())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // The permission ended, for all or for one guest: the windows go
+        // back to the host. An entry of a guest that left died with it.
+        self.0.retain(|guest, entries| {
+            if !guests.contains(guest) {
+                for (program, _) in entries.values() {
+                    room.revoke_program(*guest, *program);
+                }
+            }
+            guests.contains(guest)
+        });
+        if guests.is_empty() {
+            return;
+        }
+        let open = windows(true);
+        for guest in guests {
+            let entries = self.0.entry(guest).or_default();
+            // The host can take a single entry away by hand.
+            let listed: BTreeSet<u64> = room.programs(guest).iter().filter(|p| p.window).map(|p| p.id).collect();
+            entries.retain(|_, (program, window)| {
+                let stays = listed.contains(program) && open_still(window);
+                if !stays {
+                    room.revoke_program(guest, *program);
+                }
+                stays
+            });
+            for window in &open {
+                match entries.get_mut(&window.handle) {
+                    Some((program, seen)) => {
+                        if seen.title != window.title && same(seen, window) {
+                            room.rename_program(guest, *program, &window.title);
+                            seen.title = window.title.clone();
+                        }
+                    }
+                    // A window that someone works in already is not offered anew.
+                    None if unsafe { GetPropW(HWND(window.handle as _), MARK).is_invalid() } => {
+                        if let Some(program) = room.allow_window(guest, &window.title, standing(window.clone())) {
+                            entries.insert(window.handle, (program, window.clone()));
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+}
+
+fn same(a: &Candidate, b: &Candidate) -> bool {
+    (a.handle, a.pid, a.tid) == (b.handle, b.pid, b.tid) && a.class == b.class
+}
+
+// True while the window is the one that was listed and has not been closed
+// or hidden. A minimized window stays in the list.
+fn open_still(window: &Candidate) -> bool {
+    let hwnd = HWND(window.handle as _);
+    let mut pid = 0;
+    unsafe {
+        IsWindow(hwnd).as_bool()
+            && IsWindowVisible(hwnd).as_bool()
+            && GetWindowThreadProcessId(hwnd, Some(&mut pid)) == window.tid
+            && pid == window.pid
+            && GetAncestor(hwnd, GA_ROOT) == hwnd
+    }
+}
+
+// Binds a list entry to one window of the host. The window is taken only
+// when the guest chooses the entry, and is free again when the guest
+// chooses another. The title may have changed since the list was made (a
+// browser shows another tab), the window itself may not.
+fn standing(window: Candidate) -> ProgramFactory {
+    Arc::new(move || {
+        let window = window.clone();
+        let open: Factory = Arc::new(move |_| {
+            let hwnd = HWND(window.handle as _);
+            if !open_still(&window) {
+                return Err(io::Error::other("Window closed"));
+            }
+            unsafe {
+                if IsIconic(hwnd).as_bool() {
+                    // Bring it back without taking the keyboard from the host.
+                    let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+                    let until = Instant::now() + Duration::from_millis(1500);
+                    while IsIconic(hwnd).as_bool() && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(40));
+                    }
+                }
+            }
+            let now = describe(hwnd).filter(|now| same(now, &window)).ok_or_else(|| io::Error::other("Window unavailable"))?;
+            Ok(Arc::new(Selected(Target::register(now)?)) as Arc<dyn Platform>)
+        });
+        open
+    })
 }
 
 fn window_row(ui: &mut Ui, l: &Look, title: &str, selected: bool, enabled: bool) -> bool {
@@ -1156,5 +1368,146 @@ mod tests {
         assert!(room.snapshot(guest).unwrap().window.is_none());
         assert!(describe(fixture.windows[0].hwnd()).is_some());
         room.stop();
+    }
+}
+
+// Runs under Wine too: it needs only windows of a helper process, no capture.
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    use std::process::{Child, Command};
+    use vitro_core::room::Command as Act;
+    use windows::core::{w, HSTRING};
+
+    struct Helper {
+        child: Child,
+        hwnd: HWND,
+    }
+
+    impl Helper {
+        fn new(title: &str) -> Self {
+            let mut proc = Command::new(std::env::current_exe().unwrap());
+            proc.args(["--ignored", "--exact", "window_input::tests::fixture_process"]).env("VITRO_INPUT_WINDOW", title);
+            use std::os::windows::process::CommandExt;
+            proc.creation_flags(0x08000000);
+            let child = proc.spawn().unwrap();
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Ok(hwnd) = unsafe { FindWindowW(w!("VitroInputProbe"), &HSTRING::from(title)) } {
+                    if describe(hwnd).is_some() {
+                        return Self { child, hwnd };
+                    }
+                }
+                assert!(Instant::now() < end, "test window did not appear");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        fn handle(&self) -> isize {
+            self.hwnd.0 as isize
+        }
+        fn marked(&self) -> bool {
+            unsafe { !GetPropW(self.hwnd, MARK).is_invalid() }
+        }
+    }
+
+    impl Drop for Helper {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = PostMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(8);
+        while !done() {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    #[test]
+    #[ignore = "Temporary Win32 test windows only"]
+    fn full_access_lists_the_open_windows_follows_them_and_binds_one_at_a_time() {
+        LENIENT.store(true, Ordering::Relaxed);
+        let tag = std::process::id();
+        let (first, second) = (format!("Vitro access {tag} A"), format!("Vitro access {tag} B"));
+        let a = Helper::new(&first);
+        let b = Helper::new(&second);
+        let room = Room::native("host");
+        let guest = room.join("guest").unwrap();
+        room.command(guest, Act::Hello(u32::MAX));
+        let titles = |id: u64| -> Vec<String> { room.programs(id).into_iter().filter(|p| p.window).map(|p| p.name).collect() };
+        let nobody = BTreeSet::new();
+        let mut given = Given::default();
+
+        // Without the permission nothing is listed.
+        given.round(&room, false, &nobody);
+        assert!(titles(guest).is_empty());
+        given.round(&room, true, &nobody);
+        assert!(titles(guest).contains(&first) && titles(guest).contains(&second), "{:?}", titles(guest));
+        let entry = |given: &Given, id: u64, window: &Helper| given.0[&id][&window.handle()].clone();
+        let (number, _) = entry(&given, guest, &a);
+        // A second look adds nothing twice.
+        let count = titles(guest).len();
+        given.round(&room, true, &nobody);
+        assert_eq!(titles(guest).len(), count);
+
+        // Another title (another tab): the same entry, renamed.
+        let renamed = format!("Vitro access {tag} A, tab 2");
+        unsafe { SetWindowTextW(a.hwnd, &HSTRING::from(&renamed)) }.unwrap();
+        until("the new title is there", || describe(a.hwnd).is_some_and(|c| c.title == renamed));
+        given.round(&room, true, &nobody);
+        assert!(titles(guest).contains(&renamed) && !titles(guest).contains(&first));
+        assert_eq!(entry(&given, guest, &a).0, number);
+
+        // The entry is bound to the window as it is now, though the list
+        // was made under the old title. Only one can work in it at a time.
+        let stale = Candidate { title: first.clone(), ..entry(&given, guest, &a).1 };
+        let held = standing(stale.clone())()(false);
+        assert!(held.is_ok() && a.marked());
+        assert!(standing(stale.clone())()(false).is_err());
+        // A window in use is not offered to someone new, and comes later.
+        let late = room.join("late").unwrap();
+        room.command(late, Act::Hello(u32::MAX));
+        given.round(&room, true, &nobody);
+        assert!(titles(late).contains(&second) && !titles(late).contains(&renamed));
+        drop(held);
+        assert!(!a.marked());
+        given.round(&room, true, &nobody);
+        assert!(titles(late).contains(&renamed));
+
+        // A minimized window stays in the list and comes back when chosen,
+        // without becoming the active window of the host.
+        unsafe {
+            let _ = ShowWindowAsync(b.hwnd, SW_MINIMIZE);
+        }
+        until("the window is minimized", || unsafe { IsIconic(b.hwnd).as_bool() });
+        given.round(&room, true, &nobody);
+        assert!(titles(guest).contains(&second));
+        let restored = standing(entry(&given, guest, &b).1)()(false);
+        assert!(restored.is_ok() && b.marked() && unsafe { !IsIconic(b.hwnd).as_bool() });
+        drop(restored);
+
+        // One guest is taken out: only that list empties.
+        given.round(&room, true, &BTreeSet::from([late]));
+        assert!(titles(late).is_empty() && titles(guest).contains(&second));
+        // An entry that the host removed by hand is not kept as if it were there.
+        room.revoke_program(guest, number);
+        given.round(&room, true, &BTreeSet::from([late]));
+        assert!(!given.0[&guest].values().any(|(program, _)| *program == number));
+
+        // A closed window leaves the list.
+        unsafe {
+            let _ = PostMessageW(b.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        until("the window is closed", || unsafe { !IsWindow(b.hwnd).as_bool() });
+        given.round(&room, true, &nobody);
+        assert!(!titles(guest).contains(&second) && !titles(late).contains(&second));
+        // The permission ends: every window goes back to the host.
+        given.round(&room, false, &nobody);
+        assert!(titles(guest).is_empty() && titles(late).is_empty() && given.0.is_empty());
     }
 }

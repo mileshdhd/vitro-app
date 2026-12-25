@@ -52,9 +52,9 @@ impl Method {
             Self::Direct => tr.direct_item,
             Self::Relay => {
                 if ru {
-                    "Авто-P2P · с разрешения"
+                    "Авто-P2P · через службу iroh"
                 } else {
-                    "Auto-P2P · ask first"
+                    "Auto-P2P · through the iroh service"
                 }
             }
             Self::Service => tr.direct_service,
@@ -128,7 +128,6 @@ pub enum Consent {
     CreateRoom,
     Room,
     Dial { input: String, mode: usize, password: String, remember: bool, saved: bool },
-    Failed,
 }
 
 pub fn confirm(ctx: &Context, l: &Look, lang: Lang, intent: &Consent) -> Option<bool> {
@@ -141,7 +140,6 @@ pub fn confirm(ctx: &Context, l: &Look, lang: Lang, intent: &Consent) -> Option<
         ui.add_space(12.);
         let cause=match intent {
             Consent::Dial{..}=>t("Для этого интернет-кода нужен поиск через iroh. Разрешить его для одного подключения?","This Internet code requires iroh discovery. Allow it for this connection?"),
-            Consent::Failed=>t("Прямое подключение не удалось. Попросите друга включить ретранслятор и прислать новый 12-значный код. Разрешить его для следующей попытки?","Direct connection failed. Ask your friend to enable the relay and send the new 12-digit code. Allow it for the next attempt?"),
             Consent::CreateRoom|Consent::Room=>t("У комнаты появится отдельный интернет-код. Передайте гостям этот код и пароль комнаты.","The room will get a separate Internet code. Give guests this code and the room password."),
             Consent::Listen=>t("Для приёма через интернет Vitro выдаст 12-значный код. Передайте другу новый код и пароль.","Vitro will provide a 12-digit Internet code. Give your friend the new code and password."),
         };
@@ -201,7 +199,7 @@ mod tests {
     fn relay_consent_requires_the_explicit_button_for_every_intent() {
         for (lang, yes, no) in [(Lang::Ru, "Включить ретранслятор", "Не сейчас"), (Lang::En, "Enable relay", "Not now")] {
             let dial = Consent::Dial { input: "example".into(), mode: 0, password: "test-secret".into(), remember: true, saved: false };
-            for intent in [Consent::Listen, Consent::CreateRoom, Consent::Room, dial, Consent::Failed] {
+            for intent in [Consent::Listen, Consent::CreateRoom, Consent::Room, dial] {
                 let frame = consent_dialog(lang, intent);
                 // The first pass measures the area before egui centers it.
                 assert_eq!(frame(vec![]).0, None);

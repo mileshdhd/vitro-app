@@ -171,6 +171,19 @@ impl Network {
     pub fn snapshot(&self) -> Snapshot {
         self.state.view.lock().unwrap().clone()
     }
+    /// A network that only shows `view`, for the tests of the window.
+    #[cfg(test)]
+    pub(crate) fn preset(view: Snapshot) -> Self {
+        let state = Shared {
+            view: Mutex::new(view),
+            stop: AtomicBool::new(false),
+            opening: AtomicBool::new(false),
+            cancel: Default::default(),
+            parent_closed: || false,
+            lang: Lang::Ru,
+        };
+        Self { state: Arc::new(state), command: sync_channel(1).0, worker: None }
+    }
     pub fn answer(&self, id: u64, allow: bool) {
         let _ = self.command.try_send(Command::Answer(id, allow));
     }

@@ -116,6 +116,7 @@ impl Backend {
             exiting: AtomicBool::new(false),
         });
         start_sign(&backend);
+        vitro_core::room::set_frame_rate(u32::from(backend.current.lock().unwrap().fps));
         backend
     }
 
@@ -251,6 +252,8 @@ impl Backend {
     pub fn apply(&self, s: &Settings) {
         *self.current.lock().unwrap() = s.clone();
         self.host.ask_before.store(s.ask_before, Ordering::SeqCst);
+        // Rooms of this computer follow the same setting.
+        vitro_core::room::set_frame_rate(u32::from(s.fps));
         self.native.apply(s);
         self.lang.store(s.lang as u8, Ordering::Relaxed);
         platform::tray_enable(s.tray);

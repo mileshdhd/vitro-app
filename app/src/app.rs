@@ -98,8 +98,11 @@ pub struct App {
     pub code_input: String,
     pub route: Option<Method>,
     pub consent: Option<Consent>,
-    pub next_relay: Option<Instant>,
     pub relay_dismissed: bool,
+    // The person pressed the button that ends the Vitro VPN network and
+    // has not confirmed it yet.
+    #[cfg(windows)]
+    pub vpn_confirm: bool,
     pub share_mode: usize,
     pub pass_input: String,
     pub show_pass: bool,
@@ -173,8 +176,9 @@ impl App {
             code_input: String::new(),
             route: None,
             consent: None,
-            next_relay: None,
             relay_dismissed: false,
+            #[cfg(windows)]
+            vpn_confirm: false,
             internet: None,
             share_mode: 0,
             pass_input: String::new(),
@@ -329,10 +333,9 @@ impl App {
             return;
         }
         let online = matches!(target, Target::Internet(_));
-        // The one-shot grant from a failed direct attempt applies only to
-        // the next explicit Internet-code submission, never to a listener.
-        let next = self.next_relay.take().is_some_and(|at| at.elapsed() < Duration::from_secs(120));
-        if online && !approved && !next {
+        // A code of iroh is the only thing that brings up the question about
+        // the relay here: the person typed such a code themselves.
+        if online && !approved {
             self.consent = Some(Consent::Dial { input: self.code_input.clone(), mode: self.share_mode, password, remember, saved });
             return;
         }
@@ -458,13 +461,6 @@ impl App {
                 self.s.window_p2p = !self.backend.hosting();
                 self.switch_network(self.s.accept_incoming, true, self.s.vitro_direct);
             }
-            Consent::Failed if self.workspace.is_none() => {
-                self.next_relay = Some(Instant::now());
-                self.code_input.clear();
-                self.pass_input.clear();
-                self.show_pass = false;
-                self.connect_error = None;
-            }
             Consent::Room => self.enable_room_relay(),
             Consent::CreateRoom if self.workspace.is_none() => self.create_workspace_with(true),
             _ => {}
@@ -475,7 +471,6 @@ impl App {
     // Revoke independently of the UI lock on switches. A late event or
     // service takeover must not leave a listener ready for a second visit.
     pub(crate) fn finish_relay(&mut self) {
-        self.next_relay = None;
         self.consent = None;
         if !self.s.auto_p2p {
             return;
@@ -530,7 +525,6 @@ impl App {
         self.saved.vitro_direct = direct;
         self.direct_window = None;
         self.relay_dismissed = false;
-        self.next_relay = None;
         self.s.accept_incoming = accept_incoming;
         self.s.auto_p2p = auto_p2p;
         if !auto_p2p {
@@ -626,6 +620,7 @@ impl App {
             self.s.accept_incoming = k.accept_incoming;
             self.share_mode = 0;
             self.s.allow_control_requests = k.allow_control_requests;
+            self.s.team_full_access = k.team_full_access;
             self.s.ghost_opacity = k.ghost_opacity;
             self.s.member_name = k.member_name;
             let s = &mut self.s;
@@ -770,7 +765,7 @@ impl App {
                 Ok(Ok(conn)) => {
                     let attempt = self.attempt.take().unwrap();
                     if attempt.room {
-                        self.enter_workspace(crate::spaces::Workspace::guest(conn));
+                        self.enter_workspace(crate::spaces::Workspace::guest(conn, self.backend.notify()));
                     } else if attempt.share {
                         self.share_mode = 0;
                         self.pass_input.clear();
@@ -798,7 +793,8 @@ impl App {
                     } else if matches!(e, ConnectError::Unreachable(_)) && matches!(code::parse_target(&attempt.code), Ok(Target::Internet(_))) {
                         self.connect_error = Some(tr.err_p2p.to_string());
                     } else if self.method() == Method::Direct && matches!(e, ConnectError::Unreachable(_)) {
-                        self.consent = Some(Consent::Failed);
+                        // Vitro Direct has no intermediary, so a failed call
+                        // is only explained. It never asks for the relay.
                         self.connect_error =
                             Some(if home_address(&attempt.code).is_some() { tr.direct_lan_error } else { tr.direct_error }.to_owned());
                     } else if matches!(e, ConnectError::Unreachable(_)) && is_radmin_code(&attempt.code) {

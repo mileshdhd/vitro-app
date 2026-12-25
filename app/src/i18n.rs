@@ -38,9 +38,9 @@ texts! {
     direct_offer: "Показать мой экран по коду друга", "Share my screen using a friend’s code";
     direct_lan: "Код только для общей сети", "Same network only";
     direct_check: "Локальный код уже работает. Проверяю интернет через роутер…", "The local code is available. Checking the router for Internet access…";
-    direct_shared: "У роутера внутренний адрес. Для связи из другой сети можно разрешить ретранслятор.", "The router has a private address. For an Internet connection, enter your friend’s direct Internet code.";
-    direct_reverse: "Входящий порт из интернета не найден. Для друга в другой сети можно разрешить ретранслятор.", "No inbound Internet port was found. Enter your friend’s direct Internet code on the right.";
-    direct_lan_error: "Этот код работает только в общей сети. Из другой сети нужен прямой интернет-код или новый код «Авто-P2P».", "That is a LAN code. For connections between networks, one of you needs a direct Internet code.";
+    direct_shared: "У роутера внутренний адрес: провайдер не пропускает входящие подключения по IPv4. Если прямой интернет-код есть у друга, введите его справа. Без открытого порта между разными сетями работает только отдельный режим «Авто-P2P».", "The router has a private address, so the provider lets no inbound IPv4 connection through. If your friend has a direct Internet code, enter it on the right. Without an open port, only the separate Auto-P2P mode works between networks.";
+    direct_reverse: "Входящий порт из интернета не найден. Чтобы друг из другой сети вошёл напрямую, откройте порт на роутере: включите UPnP или пробросьте порт вручную. Если порт открыт у друга, введите его код справа.", "No inbound Internet port was found. For a direct connection from another network, open the port on the router with UPnP or manual forwarding. If the port of your friend is open, enter their code on the right.";
+    direct_lan_error: "Этот код работает только в общей сети. Между разными сетями напрямую можно соединиться, когда хотя бы у одного из вас есть прямой интернет-код. Иначе нужен отдельный режим «Авто-P2P».", "That is a LAN code. Between networks, a direct connection needs a direct Internet code on at least one side. Otherwise use the separate Auto-P2P mode.";
     direct_error: "Нет прямой связи. Проверьте свежий код и входящий порт. Если вход доступен только у вас, передайте свой код другу и попросите его выбрать «Показать мой экран».", "No direct connection. Verify the current code and the incoming port. If only you can accept connections, give your friend your code and ask them to select Share my screen.";
     direct_numeric: "Для Vitro Direct нужен прямой код или IP-адрес. Каталоги, DNS и ретрансляторы выключены.", "Vitro Direct requires a direct code or IP address. Directories, DNS and relays are off.";
     direct_service: "Служба Windows", "Windows service";
@@ -280,7 +280,8 @@ texts! {
     q_mid: "Баланс", "Balanced";
     q_high: "Чётко", "Sharp";
     fps: "Кадров в секунду", "Frames per second";
-    fps_desc: "60 плавнее, 15 бережёт слабый интернет.", "60 is smoother, 15 is easier on a slow connection.";
+    fps_desc: "Чем больше, тем плавнее; 15 бережёт слабый интернет. Для 120 нужны экраны на 120 Гц и Vitro 0.11 на обоих компьютерах.",
+        "More is smoother; 15 is easier on a slow connection. 120 needs 120 Hz screens and Vitro 0.11 on both computers.";
     keyboard: "Клавиатура", "Keyboard";
     keyboard_desc: "«Текст» печатает то, что вы набираете, раскладка на том компьютере не важна. «Клавиши» передаёт сами нажатия, это нужно играм.",
         "\"Text\" types what you type, whatever keyboard layout the other computer has. \"Keys\" sends the key presses themselves, which games need.";

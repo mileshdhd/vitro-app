@@ -81,6 +81,12 @@ pub trait InputSink: Send {
     fn key(&mut self, code: u16, down: bool);
     fn text(&mut self, text: &str);
     fn release_all(&mut self);
+    /// Files that lie on this computer are dropped at a place, as if they
+    /// were let go of there with the mouse. True if the program at that
+    /// place was given them. Only the window of a room can do this.
+    fn drop_files(&mut self, _x: u16, _y: u16, _paths: &[std::path::PathBuf]) -> bool {
+        false
+    }
 }
 
 pub trait ClipboardPort: Send {
@@ -240,13 +246,18 @@ const SLICE: Duration = Duration::from_millis(8);
 /// How soon after a key or a click the screen is worth a look: programs
 /// need a moment to draw their answer.
 const AFTER_INPUT: Duration = Duration::from_millis(6);
+/// The most pictures a second that a viewer can ask for.
+pub const MAX_FPS: u8 = 120;
 /// Keep enough pictures in flight for the measured round trip and at
 /// most one more tick of jitter. A slow link should skip captures rather
 /// than play a long queue of stale changes after a drag or scroll.
-fn frame_window(best_ms: f32, interval: Duration) -> u32 {
+pub(crate) fn frame_window(best_ms: f32, interval: Duration) -> u32 {
     let frame_ms = interval.as_secs_f32() * 1000.0;
     let slack = frame_ms.min(24.0);
-    (((best_ms + slack) / frame_ms).ceil() as u32).clamp(2, 8)
+    // The queue may hold what eight pictures at 60 a second hold: above
+    // that rate the same stretch of time is more pictures.
+    let most = ((133_334 / interval.as_micros().max(1)) as u32).max(8);
+    (((best_ms + slack) / frame_ms).ceil() as u32).clamp(2, most)
 }
 
 #[test]
@@ -255,6 +266,14 @@ fn frame_queue_is_short_for_interactive_use() {
     assert_eq!(frame_window(5.0, interval), 2);
     assert_eq!(frame_window(45.0, interval), 4);
     assert_eq!(frame_window(750.0, interval), 8);
+    // Slower rates keep their eight pictures.
+    assert_eq!(frame_window(750.0, Duration::from_micros(66_666)), 8);
+    // At 120 a second the same round trip needs twice the pictures.
+    let fast = Duration::from_micros(8_333);
+    assert_eq!(frame_window(2.0, fast), 2);
+    assert_eq!(frame_window(45.0, fast), 7);
+    assert_eq!(frame_window(100.0, fast), 14);
+    assert_eq!(frame_window(750.0, fast), 16);
 }
 /// Files sent to the viewer at the same time.
 const MAX_SENDING: usize = 4;
@@ -538,7 +557,12 @@ pub fn run_host_session(
                 let _ = shared.wake.wait_timeout(flow, d.min(SLICE)).unwrap();
             };
             if now < next_frame {
-                nap(next_frame - now);
+                // Nothing can end this wait sooner, so it is a plain sleep.
+                // A plain sleep is exact, while a wait with a time limit ends
+                // on a tick of the system clock, about every 16 ms on
+                // Windows: that alone would hold the rate under 64 pictures
+                // a second.
+                std::thread::sleep((next_frame - now).min(SLICE));
                 continue;
             }
             let waits = source.waits();
@@ -851,7 +875,7 @@ fn host_reader(
             }
             Msg::Settings { quality, fps } => {
                 shared.quality.store(quality.min(2), Ordering::Relaxed);
-                shared.fps.store(fps.clamp(1, 60), Ordering::Relaxed);
+                shared.fps.store(fps.clamp(1, MAX_FPS), Ordering::Relaxed);
             }
             Msg::Refresh => shared.refresh.store(true, Ordering::SeqCst),
             Msg::SelectMonitor { index } => {

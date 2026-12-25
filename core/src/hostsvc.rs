@@ -419,7 +419,7 @@ impl HostState {
             calls: Mutex::new(Calls::default()),
             ask_before: AtomicBool::new(false),
             refuse_own: AtomicBool::new(false),
-            max_fps: AtomicU8::new(60),
+            max_fps: AtomicU8::new(crate::session::MAX_FPS),
             host_name,
             notify,
             log,
@@ -960,8 +960,13 @@ pub(crate) fn serve_stream(
         // Return the bounded pre-authentication slot when the participant
         // goes live. All established members count against the room cap.
         let st = st.clone();
+        // Files that a guest drops on its window go where the files of a
+        // desktop session go, under the same switch, and into the journal.
+        let told = st.clone();
+        let door =
+            crate::meeting::Door { platform: platform.clone(), arrived: Arc::new(move |name| (told.events)(HostEvent::File { name, taken: false })) };
         std::thread::spawn(move || {
-            crate::meeting::serve(conn, h.room.clone(), id);
+            crate::meeting::serve(conn, h.room.clone(), id, Some(door));
             (st.log)(format!("room member {id} left"));
             (st.notify)();
         });

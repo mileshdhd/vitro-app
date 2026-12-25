@@ -7,22 +7,77 @@ use crate::session::{Closer, InputSink, Platform};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub type Factory = Arc<dyn Fn(bool) -> io::Result<Arc<dyn Platform>> + Send + Sync>;
 /// Produces a fresh, single-use native application factory on each launch.
 pub type ProgramFactory = Arc<dyn Fn() -> Factory + Send + Sync>;
+/// How many programs a member of version 0.10 accepts in its list.
 pub const MAX_PROGRAMS: usize = 6;
+/// How many programs and windows a member of this version can be offered.
+pub const MAX_CATALOG: usize = 24;
+/// How many of them can be windows of the host. The rest stays free for
+/// programs, so that an open-ended list of windows never pushes them out.
+pub const MAX_WINDOWS: usize = MAX_CATALOG - MAX_PROGRAMS;
+/// What this version can do beyond 0.10. A host tells it in every snapshot,
+/// a guest answers with [`Command::Hello`]. Version 0.10 sends neither.
+pub const CAPS: u32 = CAP_CATALOG | CAP_FILES;
+/// The member accepts a list of [`MAX_CATALOG`] entries and sends the wheel
+/// in units of 120 for a notch.
+pub const CAP_CATALOG: u32 = 1;
+/// A host with this takes files that a guest drops on its window, and a
+/// guest with this is told what became of them.
+pub const CAP_FILES: u32 = 2;
 
 const OWNER: u64 = 1;
 const MAX_PEOPLE: usize = 7;
 const MAX_EVENTS: usize = 96;
-const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const RESTART_INTERVAL: Duration = Duration::from_secs(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_COOLDOWN: Duration = Duration::from_secs(10);
+
+// Pictures per second that a space captures at most. A window that does not
+// change costs nothing at any rate.
+static FRAME_RATE: AtomicU32 = AtomicU32::new(60);
+
+/// The highest number of pictures per second for all spaces of this process.
+pub fn set_frame_rate(fps: u32) {
+    FRAME_RATE.store(fps.clamp(5, 120), Ordering::Relaxed);
+}
+
+pub fn frame_interval() -> Duration {
+    Duration::from_micros(1_000_000 / u64::from(FRAME_RATE.load(Ordering::Relaxed).clamp(5, 120)))
+}
+
+// Everything that forwards pictures or state sleeps on this one signal and
+// wakes the moment a space has a new picture, a member acts or a viewer
+// confirms a picture. Nothing on the way of a picture waits for a clock.
+struct Signal {
+    count: Mutex<u64>,
+    wake: Condvar,
+}
+static CHANGED: Signal = Signal { count: Mutex::new(0), wake: Condvar::new() };
+
+/// Tells the waiting senders and windows that something in a room is new.
+pub fn changed() {
+    *CHANGED.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    CHANGED.wake.notify_all();
+}
+
+/// Returns as soon as anything changed after the moment `seen` describes,
+/// and after `limit` at the latest. True if something did change.
+pub fn wait_change(seen: &mut u64, limit: Duration) -> bool {
+    let mut count = CHANGED.count.lock().unwrap_or_else(|e| e.into_inner());
+    if *count == *seen {
+        count = CHANGED.wake.wait_timeout(count, limit).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    let woke = *count != *seen;
+    *seen = *count;
+    woke
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
@@ -41,6 +96,10 @@ pub struct Program {
     pub name: String,
     pub running: bool,
     pub active: bool,
+    /// True for a window that the host already has open. Otherwise the
+    /// entry starts a separate window of a program for this member.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +128,18 @@ pub struct Snapshot {
     pub pending: bool,
     pub controller: Option<u64>,
     pub can_request: bool,
+    /// [`CAPS`] of the host. Zero from a host of version 0.10.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub caps: u32,
+    /// Only on the wire, and only to a member that said [`Command::Hello`]:
+    /// the list of programs is as in the snapshot before and was left out.
+    /// A long list does not travel again with every move of a pointer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub same_programs: bool,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +156,9 @@ pub enum Command {
     AnswerControl(u64, bool),
     ReleaseControl,
     UseProgram(u64),
+    /// [`CAPS`] of a guest. Sent only to a host that told its own first,
+    /// because a host of version 0.10 ends the connection on an unknown command.
+    Hello(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +198,9 @@ struct Grant {
     // The worker and application are lazy. Keep the same slot on close
     // so a rapid reopen cannot bypass its launch cooldown.
     space: Arc<Space>,
+    // A window of the host itself. It is let go when the member looks at
+    // something else; a started program stays open for the way back.
+    window: bool,
 }
 
 impl Drop for Grant {
@@ -148,6 +225,8 @@ struct Member {
     allow_control: bool,
     control: Option<Control>,
     retry_after: Option<Instant>,
+    // What the program of this member said it can do. Zero for version 0.10.
+    caps: u32,
 }
 
 impl Member {
@@ -170,6 +249,7 @@ impl Member {
             allow_control: true,
             control: None,
             retry_after: None,
+            caps: if id == OWNER { CAPS } else { 0 },
         }
     }
 
@@ -196,9 +276,17 @@ impl Member {
             .iter()
             .map(|(&id, grant)| {
                 let running = grant.space.can_share();
-                Program { id, name: grant.name.clone(), running, active: running && self.active_program == Some(id) }
+                Program { id, name: grant.name.clone(), running, active: running && self.active_program == Some(id), window: grant.window }
             })
             .collect()
+    }
+
+    fn catalog_limit(&self) -> usize {
+        if self.caps & CAP_CATALOG != 0 {
+            MAX_CATALOG
+        } else {
+            MAX_PROGRAMS
+        }
     }
 
     fn controller(&self) -> Option<u64> {
@@ -236,11 +324,15 @@ impl Roster {
     /// This also works while the assignee is visiting another space.
     fn detach_window(&mut self, id: u64) {
         let m = self.members.get_mut(&id).unwrap();
-        if m.active_program.take().is_some() {
+        if let Some(program) = m.active_program.take() {
             // A parked Space remains owned by its grant only. Neither its
             // picture nor its input queue is reachable via the new view.
             m.space.release();
             m.space.set_visible(false);
+            if m.grants.get(&program).is_some_and(|grant| grant.window) {
+                // The host gets its own window back: no capture, no input.
+                m.space.replace(None, true);
+            }
             m.space = Arc::new(Space::default());
         }
         m.failed_program = None;
@@ -282,7 +374,9 @@ impl Roster {
         m.active_program = Some(program);
         m.window = Some(grant.name.clone());
         m.person.assigned = true;
-        m.automatic = true;
+        // A started program is closed when the member closes it. A window
+        // of the host is only let go and stays open.
+        m.automatic = !grant.window;
         m.space = grant.space.clone();
         if !m.space.can_share() {
             m.space.replace(Some(Launch::Program(grant.create.clone())), true);
@@ -417,22 +511,90 @@ impl Room {
     /// The host approves a program for one member, without launching it.
     /// IDs are room-wide, increasing, and never recycled on revoke or leave.
     pub fn allow_program(&self, id: u64, name: &str, factory: ProgramFactory) -> Option<u64> {
+        self.grant(id, name, factory, false)
+    }
+
+    /// The host lets one member work in a window that the host has open.
+    /// The factory must be bound to that exact window and must fail if the
+    /// window is gone or in use by someone else. The member chooses the
+    /// entry by its ID, like a program, and the window is let go again when
+    /// the member chooses something else.
+    pub fn allow_window(&self, id: u64, title: &str, factory: ProgramFactory) -> Option<u64> {
+        self.grant(id, title, factory, true)
+    }
+
+    fn grant(&self, id: u64, name: &str, factory: ProgramFactory, window: bool) -> Option<u64> {
         if self.synthetic.is_some() || id == OWNER {
             return None;
         }
-        let name = clean_name(name, 96);
+        // The whole list travels in every snapshot, so keep the titles short.
+        let name = clean_name(name, if window { 48 } else { 96 });
         if name.is_empty() {
             return None;
         }
         let mut r = self.current();
         let m = r.members.get(&id)?;
-        if m.grants.len() >= MAX_PROGRAMS || (m.person.assigned && m.active_program.is_none()) {
+        let same_kind = m.grants.values().filter(|grant| grant.window == window).count();
+        let room_for_kind = if !window {
+            MAX_PROGRAMS
+        } else if m.caps & CAP_CATALOG != 0 {
+            MAX_WINDOWS
+        } else {
+            MAX_PROGRAMS
+        };
+        if m.grants.len() >= m.catalog_limit() || same_kind >= room_for_kind || (m.person.assigned && m.active_program.is_none()) {
             return None;
         }
         let program = r.next_program;
         r.next_program = program.checked_add(1)?;
-        r.members.get_mut(&id)?.grants.insert(program, Grant { name, create: factory, space: Arc::new(Space::default()) });
+        r.members.get_mut(&id)?.grants.insert(program, Grant { name, create: factory, space: Arc::new(Space::default()), window });
+        drop(r);
+        changed();
         Some(program)
+    }
+
+    /// A window of the host got another title (another tab, another file).
+    pub fn rename_program(&self, id: u64, program: u64, name: &str) {
+        let name = clean_name(name, 48);
+        let mut r = self.current();
+        let Some(m) = r.members.get_mut(&id) else { return };
+        let Some(grant) = m.grants.get_mut(&program).filter(|grant| grant.window && !name.is_empty() && grant.name != name) else { return };
+        grant.name = name.clone();
+        if m.active_program == Some(program) {
+            m.window = Some(name);
+        }
+        drop(r);
+        changed();
+    }
+
+    /// True if the program of this member is of this version: it takes the
+    /// long list and understands what version 0.10 does not.
+    pub fn modern(&self, id: u64) -> bool {
+        self.current().members.get(&id).is_some_and(|m| m.caps & CAP_CATALOG != 0)
+    }
+
+    /// True if the program of this member sends files and reads the answers.
+    pub fn takes_files(&self, id: u64) -> bool {
+        self.current().members.get(&id).is_some_and(|m| m.caps & CAP_FILES != 0)
+    }
+
+    /// Files that already lie on this computer are dropped on the program
+    /// that the member works in, at the place of the drop. The rules are
+    /// those of the mouse and the keyboard: the member must look at that
+    /// program now and be the one who operates it. The answer says whether
+    /// the program was given the files; `None` if there is nobody to give
+    /// them to.
+    pub fn drop_files(&self, id: u64, revision: u64, at: (u16, u16), paths: Vec<PathBuf>) -> Option<mpsc::Receiver<bool>> {
+        let mut r = self.current();
+        let me = r.members.get_mut(&id)?;
+        if me.revision != revision || me.minimized || paths.is_empty() {
+            return None;
+        }
+        let (_, target) = r.view(id)?;
+        if target.controller().unwrap_or(target.person.id) != id {
+            return None;
+        }
+        target.space.enqueue_drop(at, paths)
     }
 
     /// Local host view. Remote snapshots only contain the recipient's list.
@@ -587,7 +749,9 @@ impl Room {
             })
             .collect();
         let can_request = r.can_request(me, target);
-        let programs = me.programs();
+        let mut programs = me.programs();
+        // A member of version 0.10 leaves the room over a longer list.
+        programs.truncate(me.catalog_limit());
         let space = target.space.state.lock().unwrap();
         Some(Snapshot {
             me: id,
@@ -608,6 +772,8 @@ impl Room {
             pending: target.request() == Some(id),
             controller: target.controller(),
             can_request,
+            caps: CAPS,
+            same_programs: false,
         })
     }
 
@@ -622,7 +788,19 @@ impl Room {
     }
 
     fn dispatch(&self, id: u64, revision: Option<u64>, cmd: Command) {
+        self.apply(id, revision, cmd);
+        changed();
+    }
+
+    fn apply(&self, id: u64, revision: Option<u64>, cmd: Command) {
         let mut r = self.current();
+        if let Command::Hello(caps) = cmd {
+            // Not tied to a view: it describes the program, not an action.
+            if let Some(me) = r.members.get_mut(&id).filter(|_| id != OWNER) {
+                me.caps = caps & CAPS;
+            }
+            return;
+        }
         let Some((me, target)) = r.view(id) else { return };
         let revoke =
             matches!(cmd, Command::Share(false) | Command::AllowControl(false)) || (cmd == Command::ReleaseControl && id == me.person.viewing);
@@ -722,7 +900,14 @@ impl Room {
         }
         if let Msg::Mouse { x, y } = &msg {
             me.person.cursor = Some((*x, *y));
+            changed();
         }
+        // Version 0.10 sends a third of a notch for a notch and the
+        // horizontal direction reversed.
+        let msg = match msg {
+            Msg::Wheel { dx, dy } if me.caps & CAP_CATALOG == 0 => Msg::Wheel { dx: dx.saturating_neg().saturating_mul(3), dy: dy.saturating_mul(3) },
+            other => other,
+        };
         let Some((_, target)) = r.view(id) else { return };
         if target.controller().unwrap_or(target.person.id) != id {
             return;
@@ -774,7 +959,10 @@ impl Drop for Room {
 #[derive(Default)]
 struct Space {
     state: Mutex<Render>,
+    // For the thread that opens the program and takes its pictures.
     wake: Condvar,
+    // For the thread that delivers the mouse and the keyboard.
+    input_wake: Condvar,
 }
 
 enum Launch {
@@ -795,6 +983,14 @@ struct Render {
     generation: u64,
     picture: Option<Arc<Picture>>,
     inputs: VecDeque<Msg>,
+    drops: VecDeque<Dropped>,
+}
+
+/// Files to hand to the program of a space, and where the answer goes.
+struct Dropped {
+    at: (u16, u16),
+    paths: Vec<PathBuf>,
+    answer: mpsc::SyncSender<bool>,
 }
 
 impl Space {
@@ -828,6 +1024,7 @@ impl Space {
         s.failed = false;
         s.picture = None;
         s.inputs.clear();
+        s.drops.clear();
         if !s.started && app.is_some() {
             let space = self.clone();
             s.started = std::thread::Builder::new().name("vitro-space".into()).spawn(move || space.worker()).is_ok();
@@ -839,7 +1036,8 @@ impl Space {
                 }
             }
         }
-        self.wake.notify_one();
+        self.wake.notify_all();
+        self.input_wake.notify_all();
         true
     }
 
@@ -847,7 +1045,7 @@ impl Space {
         let mut s = self.state.lock().unwrap();
         if s.visible != visible {
             s.visible = visible;
-            self.wake.notify_one();
+            self.wake.notify_all();
         }
     }
 
@@ -856,8 +1054,10 @@ impl Space {
         s.stopped = true;
         s.launch = None;
         s.inputs.clear();
+        s.drops.clear();
         s.picture = None;
-        self.wake.notify_one();
+        self.wake.notify_all();
+        self.input_wake.notify_all();
     }
 
     fn release(&self) {
@@ -865,8 +1065,19 @@ impl Space {
         s.inputs.clear();
         if s.picture.is_some() {
             s.inputs.push_back(Msg::ReleaseAll);
-            self.wake.notify_one();
+            self.input_wake.notify_all();
         }
+    }
+
+    fn enqueue_drop(&self, at: (u16, u16), paths: Vec<PathBuf>) -> Option<mpsc::Receiver<bool>> {
+        let mut s = self.state.lock().unwrap();
+        if s.picture.is_none() || s.drops.len() >= 4 {
+            return None;
+        }
+        let (answer, heard) = mpsc::sync_channel(1);
+        s.drops.push_back(Dropped { at, paths, answer });
+        self.input_wake.notify_all();
+        Some(heard)
     }
 
     fn enqueue(&self, msg: Msg) {
@@ -877,6 +1088,15 @@ impl Space {
         if matches!((&msg, s.inputs.back()), (Msg::Mouse { .. }, Some(Msg::Mouse { .. }))) {
             s.inputs.pop_back();
         }
+        // A program that is slow to scroll gets the turns of the wheel that
+        // wait for it as one, and does not fall further behind with each.
+        let msg = match (msg, s.inputs.back()) {
+            (Msg::Wheel { dx, dy }, Some(&Msg::Wheel { dx: px, dy: py })) => {
+                s.inputs.pop_back();
+                Msg::Wheel { dx: dx.saturating_add(px).clamp(-3000, 3000), dy: dy.saturating_add(py).clamp(-3000, 3000) }
+            }
+            (msg, _) => msg,
+        };
         if s.inputs.len() >= MAX_EVENTS {
             // Dropping a key-up alone would leave a key held in the app.
             s.inputs.clear();
@@ -884,7 +1104,7 @@ impl Space {
         } else {
             s.inputs.push_back(msg);
         }
-        self.wake.notify_one();
+        self.input_wake.notify_all();
     }
 
     fn worker(&self) {
@@ -950,7 +1170,7 @@ impl Space {
     }
 
     fn run_app(&self, factory: &Factory, generation: u64, web: bool) -> io::Result<()> {
-        let current = |s: &Render| !s.stopped && s.generation == generation;
+        let current = move |s: &Render| !s.stopped && s.generation == generation;
         if !current(&self.state.lock().unwrap()) {
             return Ok(());
         }
@@ -962,17 +1182,97 @@ impl Space {
         if !current(&self.state.lock().unwrap()) {
             return Ok(());
         }
-        let mut input = ActiveInput(app.open_input()?);
-        let mut next = Instant::now();
-        loop {
-            let mut s = self.state.lock().unwrap();
-            if !current(&s) {
-                return Ok(());
+        let input = ActiveInput(app.open_input()?);
+        // The mouse and the keyboard have a thread of their own. A click
+        // does not wait for a picture, and a picture does not wait for a
+        // program that is slow to answer a click.
+        let over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let typing =
+                std::thread::Builder::new().name("vitro-space-input".into()).spawn_scoped(scope, || self.deliver_inputs(input, current, &over));
+            let result = match typing {
+                Ok(_) => self.take_pictures(screen.as_mut(), current, &over),
+                Err(e) => Err(e),
+            };
+            let _state = self.state.lock().unwrap();
+            over.store(true, Ordering::Release);
+            self.input_wake.notify_all();
+            result
+        })
+    }
+
+    fn deliver_inputs(&self, mut input: ActiveInput, current: impl Fn(&Render) -> bool, over: &AtomicBool) {
+        // Also after a panic of the receiving code: the pictures must not go
+        // on for a window that no longer takes input.
+        struct End<'a>(&'a Space, &'a AtomicBool);
+        impl Drop for End<'_> {
+            fn drop(&mut self) {
+                let _state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+                self.1.store(true, Ordering::Release);
+                self.0.wake.notify_all();
             }
-            if s.visible && Instant::now() >= next {
-                drop(s);
-                let started = Instant::now();
-                if let Some(frame) = screen.capture(Duration::from_millis(5))? {
+        }
+        let _end = End(self, over);
+        enum Work {
+            Input(Msg),
+            Drop(Dropped),
+        }
+        loop {
+            let work = {
+                let mut s = self.state.lock().unwrap();
+                loop {
+                    if over.load(Ordering::Acquire) || !current(&s) {
+                        return;
+                    }
+                    // The mouse and the keyboard go first: a drop follows
+                    // the moves that led to its place.
+                    if let Some(msg) = s.inputs.pop_front() {
+                        break Work::Input(msg);
+                    }
+                    if let Some(drop) = s.drops.pop_front() {
+                        break Work::Drop(drop);
+                    }
+                    s = self.input_wake.wait_timeout(s, Duration::from_secs(30)).unwrap().0;
+                }
+            };
+            match work {
+                Work::Input(msg) => deliver(input.0.as_mut(), msg),
+                Work::Drop(Dropped { at, paths, answer }) => {
+                    let _ = answer.try_send(input.0.drop_files(at.0, at.1, &paths));
+                }
+            }
+        }
+    }
+
+    fn take_pictures(&self, screen: &mut dyn crate::session::ScreenSource, current: impl Fn(&Render) -> bool, over: &AtomicBool) -> io::Result<()> {
+        // The earliest moment for the next picture. A picture that follows a
+        // pause goes out at once; a stream of them keeps the chosen rate.
+        let mut due = Instant::now();
+        loop {
+            {
+                let mut s = self.state.lock().unwrap();
+                loop {
+                    if over.load(Ordering::Acquire) || !current(&s) {
+                        return Ok(());
+                    }
+                    if s.visible {
+                        break;
+                    }
+                    s = self.wake.wait_timeout(s, Duration::from_secs(30)).unwrap().0;
+                }
+            }
+            // A plain sleep is exact on Windows; a wait with a time limit
+            // is rounded up to the 16 ms tick of the system clock.
+            let pause = due.saturating_duration_since(Instant::now());
+            if !pause.is_zero() {
+                std::thread::sleep(pause.min(Duration::from_millis(200)));
+            }
+            let interval = frame_interval();
+            let started = Instant::now();
+            // The source may wait this long for the program to draw
+            // something new and returns at once when it has.
+            match screen.capture(interval.clamp(Duration::from_millis(8), Duration::from_millis(40)))? {
+                Some(frame) => {
                     let (width, height) = (frame.width, frame.height);
                     if width == 0
                         || height == 0
@@ -983,6 +1283,12 @@ impl Space {
                     {
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "bad workspace frame"));
                     }
+                    // A stream of pictures keeps a steady clock, so the time
+                    // that a capture takes does not lower the rate. After a
+                    // pause the clock starts anew: the first change goes out
+                    // at once and the second right behind it.
+                    let now = Instant::now();
+                    due = now.max(due + interval).min(now + interval);
                     static SEQ: AtomicU64 = AtomicU64::new(1);
                     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
                     let picture = Arc::new(Picture { seq, width, height, data: frame.data.to_vec() });
@@ -990,15 +1296,11 @@ impl Space {
                     if current(&s) {
                         s.picture = Some(picture);
                     }
+                    drop(s);
+                    changed();
                 }
-                // Leave room for input even when capture is slow.
-                next = (started + FRAME_INTERVAL).max(Instant::now() + Duration::from_millis(2));
-            } else if let Some(msg) = s.inputs.pop_front() {
-                drop(s);
-                deliver(input.0.as_mut(), msg);
-            } else {
-                let wait = if s.visible { next.saturating_duration_since(Instant::now()) } else { Duration::from_secs(30) };
-                drop(self.wake.wait_timeout(s, wait).unwrap());
+                // No busy loop around a source that answers at once.
+                None => due = started + Duration::from_millis(4),
             }
         }
     }
@@ -1221,6 +1523,87 @@ mod tests {
     }
 
     #[test]
+    fn windows_of_the_host_are_let_go_on_a_switch_and_keep_room_for_programs() {
+        let room = Room::native("host");
+        let probe = Arc::new(Probe::default());
+        let guest = room.join("guest").unwrap();
+        let old = room.join("old").unwrap();
+        // Version 0.11 says what it can do. Version 0.10 says nothing, and
+        // nobody can claim more than this version knows.
+        room.command(guest, Command::Hello(u32::MAX));
+        room.command(OWNER, Command::Hello(0));
+        assert!(room.modern(guest) && !room.modern(old) && room.modern(OWNER));
+        // Only a guest that knows of files may send them.
+        assert!(room.takes_files(guest) && !room.takes_files(old));
+        assert_eq!(room.snapshot(guest).unwrap().caps, CAPS);
+        assert!(room.allow_window(OWNER, "own", provider(false, &probe)).is_none());
+        // The whole list travels to the guest, so a long title is cut.
+        let a = room.allow_window(guest, &"T".repeat(80), provider(false, &probe)).unwrap();
+        let b = room.allow_window(guest, "B", provider(true, &probe)).unwrap();
+        let app = room.allow_program(guest, "App", provider(false, &probe)).unwrap();
+        let list = room.programs(guest);
+        assert_eq!(list.iter().map(|p| (p.id, p.window, p.name.chars().count())).collect::<Vec<_>>(), [(a, true, 48), (b, true, 1), (app, false, 3)]);
+        // Windows never take the places of the programs, nor the reverse.
+        for n in 2..MAX_WINDOWS {
+            room.allow_window(guest, &format!("W{n}"), provider(false, &probe)).unwrap();
+        }
+        assert!(room.allow_window(guest, "excess", provider(false, &probe)).is_none());
+        for n in 1..MAX_PROGRAMS {
+            room.allow_program(guest, &format!("P{n}"), provider(false, &probe)).unwrap();
+        }
+        assert!(room.allow_program(guest, "excess", provider(false, &probe)).is_none());
+        assert_eq!(room.snapshot(guest).unwrap().programs.len(), MAX_CATALOG);
+        // A member of version 0.10 would leave the room over a longer list.
+        for n in 0..MAX_PROGRAMS {
+            room.allow_window(old, &format!("W{n}"), provider(false, &probe)).unwrap();
+        }
+        assert!(room.allow_window(old, "excess", provider(false, &probe)).is_none());
+        assert!(room.allow_program(old, "excess", provider(false, &probe)).is_none());
+        assert_eq!(room.snapshot(old).unwrap().programs.len(), MAX_PROGRAMS);
+        let wire = serde_json::to_string(&room.snapshot(old).unwrap()).unwrap();
+        assert!(wire.contains("\"window\":true") && !wire.contains("same_programs"));
+
+        room.command(guest, Command::UseProgram(a));
+        let first = assigned(&room, guest, false);
+        // The guest lets a window of the host go. It never closes it.
+        assert!(!first.automatic && first.window.as_deref() == Some("T".repeat(48).as_str()));
+        room.rename_program(guest, a, " Another\ntab ");
+        room.rename_program(guest, app, "not a window");
+        room.rename_program(guest, b, "");
+        let renamed = room.snapshot(guest).unwrap();
+        assert_eq!(renamed.window.as_deref(), Some("Anothertab"));
+        assert_eq!(
+            renamed.programs.iter().filter(|p| [a, b, app].contains(&p.id)).map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["Anothertab", "B", "App"]
+        );
+        assert_eq!(probe.opened.load(Ordering::SeqCst), 1);
+
+        // Another window: the host gets the first one back at once.
+        room.command(guest, Command::UseProgram(b));
+        let second = assigned(&room, guest, true);
+        eventually(|| probe.closed.load(Ordering::SeqCst) == 1);
+        assert!(second.programs.iter().all(|p| p.running == (p.id == b) && p.active == (p.id == b)));
+        // A started program stays open in the background, as before.
+        room.command(guest, Command::UseProgram(app));
+        let third = assigned(&room, guest, false);
+        eventually(|| probe.closed.load(Ordering::SeqCst) == 2);
+        assert!(third.automatic);
+        room.command(guest, Command::UseProgram(a));
+        let back = assigned(&room, guest, false);
+        assert!(back.programs.iter().all(|p| p.running == (p.id == a || p.id == app) && p.active == (p.id == a)));
+        assert_eq!((probe.opened.load(Ordering::SeqCst), probe.closed.load(Ordering::SeqCst)), (4, 2));
+        // "Release" from the guest and a withdrawal by the host both let go.
+        room.command(guest, Command::Close);
+        eventually(|| probe.closed.load(Ordering::SeqCst) == 3);
+        assert!(room.snapshot(guest).unwrap().app.is_none() && room.programs(guest).iter().any(|p| p.id == a));
+        room.command(guest, Command::UseProgram(b));
+        assigned(&room, guest, true);
+        room.revoke_program(guest, b);
+        eventually(|| probe.closed.load(Ordering::SeqCst) == 4);
+        assert!(room.snapshot(guest).unwrap().app.is_none() && !room.programs(guest).iter().any(|p| p.id == b));
+    }
+
+    #[test]
     fn switching_programs_parks_the_old_app_and_revokes_visitors_control_and_overlays() {
         let room = Room::native("host");
         let probe = Arc::new(Probe::default());
@@ -1360,7 +1743,7 @@ mod tests {
         eventually(|| probe.closed.load(Ordering::SeqCst) == 1);
         assert!(room.frame(guest, loading.revision).is_none());
         assert_eq!(room.frame(guest, active.revision).unwrap().data[0], 1);
-        assert_eq!(room.programs(guest), [Program { id: fast, name: "Fast".into(), running: true, active: true }]);
+        assert_eq!(room.programs(guest), [Program { id: fast, name: "Fast".into(), running: true, active: true, window: false }]);
     }
 
     #[test]

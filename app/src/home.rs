@@ -237,14 +237,72 @@ impl App {
         }
     }
 
+    /// Opens the window of Vitro VPN. While that window is open, the same
+    /// place brings it to the front and can end its network: the network is
+    /// kept by that window only, so the person never has to look for it.
     #[cfg(windows)]
     pub(crate) fn vpn_button(&mut self, ui: &mut Ui, l: &Look) {
-        let title = if self.s.lang == Lang::Ru { "Vitro VPN · сеть Windows" } else { "Vitro VPN · Windows network" };
-        if glass_button(ui, l, Some(icon::PLUGS_CONNECTED), title, Tone::Normal).clicked() {
-            if let Err(err) = crate::vpn_window::launch(self.s.lang) {
-                self.say(NoticeKind::Warn, err);
-            }
+        let ru = self.s.lang == Lang::Ru;
+        let t = |a: &'static str, b: &'static str| if ru { a } else { b };
+        let open = crate::vpn_window::opened();
+        if !open {
+            self.vpn_confirm = false;
         }
+        // The owner of a network has the first address of it.
+        let address = self.network_status().adapters.iter().find(|a| a.kind == Network::Vitro).map(|a| a.ip);
+        let owner = address.is_some_and(|ip| ip.octets()[3] == 1);
+        ui.horizontal_wrapped(|ui| {
+            let title = if open {
+                t("Vitro VPN · показать окно", "Vitro VPN · show window")
+            } else {
+                t("Vitro VPN · сеть Windows", "Vitro VPN · Windows network")
+            };
+            if glass_button(ui, l, Some(icon::PLUGS_CONNECTED), title, Tone::Normal).clicked() {
+                if let Err(err) = crate::vpn_window::launch(self.s.lang) {
+                    self.say(NoticeKind::Warn, err);
+                }
+            }
+            if !open {
+                return;
+            }
+            let (ask, yes, done, hint) = match (address.is_some(), owner) {
+                (true, true) => (
+                    t("Удалить сеть", "Delete network"),
+                    t("Да, удалить сеть", "Yes, delete it"),
+                    t("Сеть Vitro VPN удалена.", "The Vitro VPN network is deleted."),
+                    t(
+                        "Участники будут отключены, код и пароль сети перестанут действовать, адаптер будет убран из Windows.",
+                        "The members are disconnected, the code and the password stop working, and the adapter leaves Windows.",
+                    ),
+                ),
+                (true, false) => (
+                    t("Выйти из сети", "Leave network"),
+                    t("Да, выйти", "Yes, leave"),
+                    t("Вы вышли из сети Vitro VPN.", "You left the Vitro VPN network."),
+                    t("Окно Vitro VPN закроется, адаптер будет убран из Windows.", "The Vitro VPN window closes and the adapter leaves Windows."),
+                ),
+                _ => (
+                    t("Закрыть Vitro VPN", "Close Vitro VPN"),
+                    t("Да, закрыть", "Yes, close"),
+                    t("Окно Vitro VPN закрыто.", "The Vitro VPN window is closed."),
+                    t("Окно Vitro VPN закроется.", "The Vitro VPN window closes."),
+                ),
+            };
+            if !self.vpn_confirm {
+                if glass_button(ui, l, Some(icon::TRASH), ask, Tone::Normal).on_hover_text(hint).clicked() {
+                    self.vpn_confirm = true;
+                }
+                return;
+            }
+            if glass_button(ui, l, None, yes, Tone::Danger).on_hover_text(hint).clicked() {
+                crate::vpn_window::close_with_window();
+                self.vpn_confirm = false;
+                self.say(NoticeKind::Info, done.to_owned());
+            }
+            if small_button(ui, l, None, self.tr().cancel).clicked() {
+                self.vpn_confirm = false;
+            }
+        });
     }
 
     fn card_this_computer(&mut self, ui: &mut Ui, l: &Look) {
@@ -357,6 +415,19 @@ impl App {
             ui.ctx().request_repaint();
             return;
         }
+        // The two ways over the Internet differ in who helps the computers
+        // to meet. The card says it in words, so the names are not a riddle.
+        let about = match &selected {
+            Method::Direct if ru => "Компьютеры соединяются напрямую по адресу из кода. Внешние службы не участвуют.",
+            Method::Direct => "The computers connect straight to the address in the code. No outside service takes part.",
+            Method::Relay if ru => "Компьютеры находят друг друга через внешнюю службу iroh. Настраивать роутер не нужно.",
+            Method::Relay => "The computers find each other through the external iroh service. No router setup is needed.",
+            _ => "",
+        };
+        if !about.is_empty() {
+            ui.add_space(4.);
+            label(ui, about, regular(12.5), l.pal.text3);
+        }
         let resolved = selected.resolve(&status, self.internet.as_ref().map(|i| i.status()));
         let suggest = matches!(resolved, Some(Shown::Adapter(Network::Physical, _) | Shown::Unavailable(_) | Shown::Nothing) | None)
             && (status.reach.is_some() || status.port.is_none())
@@ -381,7 +452,21 @@ impl App {
             }
             ui.add_space(15.);
             divider(ui, l);
-            if selected != Method::Relay && (suggest || selected == Method::Lan) {
+            if selected == Method::Direct {
+                if suggest {
+                    ui.add_space(10.);
+                    label(
+                        ui,
+                        if ru {
+                            "Код комнаты будет работать только в общей сети: входящий порт из интернета не найден."
+                        } else {
+                            "The room code will work on the same network only: no inbound Internet port was found."
+                        },
+                        regular(13.),
+                        l.pal.warn,
+                    );
+                }
+            } else if selected != Method::Relay && (suggest || selected == Method::Lan) {
                 ui.add_space(10.);
                 label(
                     ui,
@@ -538,6 +623,11 @@ impl App {
     }
 
     fn p2p_switch(&mut self, ui: &mut Ui, l: &Look, suggest: bool) {
+        // Vitro Direct means no intermediary, so this mode offers no relay.
+        // Auto-P2P is a mode of its own in the list of the card.
+        if self.method() == Method::Direct {
+            return;
+        }
         let ru = self.s.lang == Lang::Ru;
         let on = self.s.auto_p2p;
         let team = self.share_mode == 2;
@@ -612,25 +702,6 @@ impl App {
         let team = self.share_mode == 2;
         let share = self.share_mode == 1;
 
-        if self.next_relay.is_some_and(|at| at.elapsed() >= Duration::from_secs(120)) {
-            self.next_relay = None;
-        }
-        if self.next_relay.is_some() {
-            let ru = self.s.lang == Lang::Ru;
-            label(
-                ui,
-                if ru {
-                    "Введите новый 12-значный код друга. Ретранслятор разрешён на одну попытку."
-                } else {
-                    "Enter the new 12-digit code. Relay allowed for one attempt."
-                },
-                regular(13.),
-                l.pal.text2,
-            );
-            if link(ui, l, if ru { "Отменить разрешение" } else { "Revoke permission" }, None, l.pal.accent).clicked() {
-                self.next_relay = None;
-            }
-        }
         label(ui, tr.their_code, regular(12.5), l.pal.text2);
         ui.add_space(6.0);
         let code_id = Id::new(CODE_FIELD);
@@ -1226,13 +1297,9 @@ impl App {
         ui.add_space(3.0);
         label(ui, tr.fps_desc, regular(12.5), l.pal.text2);
         ui.add_space(10.0);
-        let mut f = match self.s.fps {
-            15 => 0,
-            60 => 2,
-            _ => 1,
-        };
-        if segmented(ui, l, "fps", &mut f, &["15", "30", "60"], width) {
-            self.s.fps = [15, 30, 60][f];
+        let mut f = crate::config::FRAME_RATES.iter().position(|r| *r == self.s.fps).unwrap_or(1);
+        if segmented(ui, l, "fps", &mut f, &["15", "30", "60", "120"], width) {
+            self.s.fps = crate::config::FRAME_RATES[f];
         }
         ui.add_space(18.0);
 

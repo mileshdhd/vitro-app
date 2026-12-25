@@ -31,7 +31,9 @@ pub fn run(lang: Lang) {
             theme::install_fonts(ctx);
             let look = Look { pal: Pal::dark(), tex: Tex::new(ctx) };
             theme::apply_visuals(ctx, &look.pal);
-            Ok(Box::new(Window { lang, look, form: Form::default(), network: None }))
+            let wake = ctx.clone();
+            crate::vpn_window::watch(move || wake.request_repaint());
+            Ok(Box::new(Window { lang, look, form: Form::default(), network: None, confirm_delete: false, deleted: None }))
         }),
     ) {
         crate::log(format!("VPN window: {error}"));
@@ -43,6 +45,9 @@ struct Window {
     look: Look,
     form: Form,
     network: Option<Network>,
+    // The owner asked to delete the network and has not confirmed it yet.
+    confirm_delete: bool,
+    deleted: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -63,6 +68,12 @@ impl eframe::App for Window {
             return;
         }
         ctx.request_repaint_after(Duration::from_millis(if self.network.is_some() { 250 } else { 700 }));
+        self.draw(ctx);
+    }
+}
+
+impl Window {
+    fn draw(&mut self, ctx: &Context) {
         let l = &self.look;
         let lang = self.lang;
         let t = |ru: &'static str, en: &'static str| if lang == Lang::Ru { ru } else { en };
@@ -76,16 +87,25 @@ impl eframe::App for Window {
                 label(ui, "Vitro VPN", semibold(20.), l.pal.text);
                 if let Some(s) = &snapshot {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let owned = host && s.online && s.error.is_none();
                         let text = if s.error.is_some() {
                             t("Назад", "Back")
                         } else if !s.online {
                             tr(lang).cancel
                         } else if host {
-                            t("Закрыть сеть", "Close network")
+                            t("Удалить сеть", "Delete network")
                         } else {
                             tr(lang).disconnect
                         };
-                        stop = glass_button(ui, l, None, text, if s.online { Tone::Danger } else { Tone::Normal }).clicked();
+                        let sign = owned.then_some(icon::TRASH);
+                        if glass_button(ui, l, sign, text, if s.online { Tone::Danger } else { Tone::Normal }).clicked() {
+                            // An open network has members: its owner confirms.
+                            if owned {
+                                self.confirm_delete = true;
+                            } else {
+                                stop = true;
+                            }
+                        }
                     });
                 } else {
                     label(ui, t("Виртуальная сеть", "Virtual network"), regular(13.), l.pal.text2);
@@ -98,8 +118,11 @@ impl eframe::App for Window {
             }
             egui::ScrollArea::vertical().id_salt(("vpn-body", self.network.is_some())).auto_shrink([false, false]).show(ui, |ui| {
                 if let (Some(network), Some(s)) = (&self.network, &snapshot) {
+                    self.deleted = None;
                     card(ui, l, "connection", &mut |ui| {
-                        connection(ui, l, lang, network, s, host, &mut self.form.reveal);
+                        if connection(ui, l, lang, network, s, host, &mut self.form.reveal) {
+                            self.confirm_delete = true;
+                        }
                     });
                     if s.online && s.error.is_none() {
                         ui.add_space(16.);
@@ -109,13 +132,94 @@ impl eframe::App for Window {
                         ), regular(13.5), l.pal.text2);
                     }
                 } else {
+                    if self.deleted.is_some_and(|at| at.elapsed() < Duration::from_secs(20)) {
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(vec2(18., 22.), Sense::hover());
+                            dot(ui.painter(), rect.center(), l.pal.ok);
+                            label(
+                                ui,
+                                t(
+                                    "Сеть удалена. Её код и пароль больше не действуют, адаптер убран из Windows.",
+                                    "The network is deleted. Its code and password no longer work, and the adapter left Windows.",
+                                ),
+                                regular(14.),
+                                l.pal.text,
+                            );
+                        });
+                        ui.add_space(12.);
+                    }
                     card(ui, l, "setup", &mut |ui| self.form.show(ui, l, lang));
                 }
             });
         });
+        if self.confirm_delete {
+            let members = self.network.as_ref().map_or(0, |n| n.snapshot().members.len());
+            match (self.network.is_some(), delete_dialog(ctx, l, lang, members)) {
+                (true, None) => {}
+                (true, Some(true)) => {
+                    // Dropping the network disconnects the members, ends its
+                    // code and password and removes the adapter from Windows.
+                    self.network = None;
+                    self.form.reveal = false;
+                    self.confirm_delete = false;
+                    self.deleted = Some(Instant::now());
+                }
+                _ => self.confirm_delete = false,
+            }
+        }
         if self.form.confirm && self.network.is_none() {
             self.network = self.form.consent(ctx, l, lang);
         }
+    }
+}
+
+// The question before the owner deletes an open network. None while open.
+fn delete_dialog(ctx: &Context, l: &Look, lang: Lang, members: usize) -> Option<bool> {
+    let t = |ru: &'static str, en: &'static str| if lang == Lang::Ru { ru } else { en };
+    let frame =
+        egui::Frame::NONE.inner_margin(22).corner_radius(theme::cr(CARD_RADIUS)).fill(l.pal.popup).stroke(egui::Stroke::new(1_f32, l.pal.rim));
+    let modal = egui::Modal::new(Id::new("vpn-delete")).frame(frame).show(ctx, |ui| {
+        ui.set_width((ctx.screen_rect().width() - 94.).clamp(360., 460.));
+        label(ui, t("Удалить сеть?", "Delete the network?"), semibold(19.), l.pal.text);
+        ui.add_space(12.);
+        label(
+            ui,
+            t(
+                "Участники будут отключены. Код и пароль этой сети перестанут действовать, а адаптер Vitro Network будет убран из Windows.",
+                "The members are disconnected. The code and the password of this network stop working, and the Vitro Network adapter is removed from Windows.",
+            ),
+            regular(14.),
+            l.pal.text,
+        );
+        if members > 1 {
+            ui.add_space(8.);
+            let now = if lang == Lang::Ru { format!("Сейчас в сети участников: {members}.") } else { format!("Members on the network now: {members}.") };
+            label(ui, &now, regular(14.), l.pal.warn);
+        }
+        ui.add_space(10.);
+        label(
+            ui,
+            t(
+                "Позже можно создать новую сеть. У неё будут другие код и пароль.",
+                "You can create a new network later. It gets another code and password.",
+            ),
+            regular(14.),
+            l.pal.text2,
+        );
+        ui.add_space(20.);
+        ui.horizontal(|ui| {
+            let cancel = glass_button(ui, l, None, tr(lang).cancel, Tone::Normal).clicked();
+            let yes = glass_button(ui, l, Some(icon::TRASH), t("Удалить сеть", "Delete network"), Tone::Danger).clicked();
+            (cancel, yes)
+        })
+        .inner
+    });
+    if modal.should_close() || modal.inner.0 {
+        Some(false)
+    } else if modal.inner.1 {
+        Some(true)
+    } else {
+        None
     }
 }
 
@@ -237,14 +341,15 @@ impl Form {
     }
 }
 
-fn connection(ui: &mut Ui, l: &Look, lang: Lang, network: &Network, s: &Snapshot, host: bool, reveal: &mut bool) {
+/// Returns true when the owner asks to delete the network.
+fn connection(ui: &mut Ui, l: &Look, lang: Lang, network: &Network, s: &Snapshot, host: bool, reveal: &mut bool) -> bool {
     let t = |ru: &'static str, en: &'static str| if lang == Lang::Ru { ru } else { en };
     let tr = tr(lang);
     if let Some(error) = &s.error {
         label(ui, t("Сеть недоступна", "Network unavailable"), semibold(17.), l.pal.bad);
         ui.add_space(8.);
         label(ui, error, regular(14.), l.pal.text);
-        return;
+        return false;
     }
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(18., 22.), Sense::hover());
@@ -270,7 +375,7 @@ fn connection(ui: &mut Ui, l: &Look, lang: Lang, network: &Network, s: &Snapshot
             ui.add_space(8.);
             label(ui, t("Владелец сети должен разрешить вход.", "The host needs to approve your request."), regular(14.), l.pal.text2);
         }
-        return;
+        return false;
     }
     if let Some(ip) = s.ip {
         ui.add_space(12.);
@@ -363,6 +468,25 @@ fn connection(ui: &mut Ui, l: &Look, lang: Lang, network: &Network, s: &Snapshot
             });
         });
     }
+    if !host {
+        return false;
+    }
+    // The network lives as long as this window keeps it. Its owner can
+    // delete it here at any time.
+    ui.add_space(16.);
+    divider(ui, l);
+    ui.add_space(14.);
+    label(
+        ui,
+        t(
+            "Сеть существует, пока она открыта в этом окне. Если она больше не нужна, удалите её.",
+            "The network exists while it is open in this window. Delete it when you no longer need it.",
+        ),
+        regular(13.),
+        l.pal.text2,
+    );
+    ui.add_space(8.);
+    glass_button(ui, l, Some(icon::TRASH), t("Удалить сеть", "Delete network"), Tone::Danger).clicked()
 }
 
 fn member_name(ui: &mut Ui, l: &Look, name: &str, reserve: f32) {
@@ -382,5 +506,79 @@ fn copy_value(ui: &mut Ui, l: &Look, lang: Lang, key: &str, value: &str, hidden:
     if small_button(ui, l, Some(glyph), text).on_hover_text(hint).clicked() {
         ui.ctx().copy_text(value.to_owned());
         ui.ctx().data_mut(|data| data.insert_temp(id, Instant::now()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2, RawInput, Shape};
+
+    #[test]
+    fn the_owner_deletes_an_open_network_after_one_question() {
+        let ctx = Context::default();
+        theme::apply_style(&ctx);
+        theme::install_fonts(&ctx);
+        let look = Look { pal: Pal::dark(), tex: Tex::new(&ctx) };
+        theme::apply_visuals(&ctx, &look.pal);
+        let open = |last: u8| {
+            Network::preset(Snapshot {
+                online: true,
+                ip: Some(std::net::Ipv4Addr::new(10, 201, 7, last)),
+                code: Some("123456789012".into()),
+                password: Some("secret".into()),
+                members: vec![(1, "Owner".into()), (2, "Friend".into())],
+                ..Default::default()
+            })
+        };
+        let mut window = Window { lang: Lang::Ru, look, form: Form::default(), network: Some(open(1)), confirm_delete: false, deleted: None };
+        let frame = |w: &mut Window, events| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 900.)));
+            ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| w.draw(ctx))
+        };
+        // The middle of every text that reads `text`, in the order of drawing.
+        let places = |w: &mut Window, text: &str| -> Vec<Pos2> {
+            frame(w, vec![]);
+            let shapes = frame(w, vec![]).shapes;
+            let middle = |s: &egui::epaint::ClippedShape| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            };
+            shapes.iter().filter_map(middle).collect()
+        };
+        let click = |w: &mut Window, pos: Pos2| {
+            frame(w, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(w, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
+            }
+        };
+        // Two buttons ask for it: at the top and under the list of members.
+        let asks = places(&mut window, "Удалить сеть");
+        assert_eq!(asks.len(), 2);
+        click(&mut window, asks[1]);
+        assert!(window.confirm_delete && window.network.is_some());
+        // The question names the number of members, and "Отмена" keeps the network.
+        assert_eq!(places(&mut window, "Сейчас в сети участников: 2.").len(), 1);
+        let cancel = places(&mut window, "Отмена");
+        click(&mut window, cancel[0]);
+        assert!(!window.confirm_delete && window.network.is_some());
+        // The button at the top, then the button of the question.
+        click(&mut window, asks[0]);
+        assert!(window.confirm_delete && window.network.is_some());
+        let all = places(&mut window, "Удалить сеть");
+        assert_eq!(all.len(), 3);
+        click(&mut window, all[2]);
+        assert!(window.network.is_none() && window.deleted.is_some() && !window.confirm_delete);
+        // The form is back and tells what happened.
+        assert_eq!(places(&mut window, "Сеть удалена. Её код и пароль больше не действуют, адаптер убран из Windows.").len(), 1);
+        assert_eq!(places(&mut window, "Создать сеть").len(), 2);
+        // A guest leaves without a question and cannot delete the network.
+        window.form.mode = 1;
+        window.network = Some(open(2));
+        assert!(places(&mut window, "Удалить сеть").is_empty());
+        let leave = places(&mut window, "Отключиться");
+        assert_eq!(leave.len(), 1);
+        click(&mut window, leave[0]);
+        assert!(window.network.is_none() && window.deleted.is_none());
     }
 }

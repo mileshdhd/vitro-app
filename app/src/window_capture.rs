@@ -6,7 +6,7 @@ use std::{
     mem::size_of,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -42,8 +42,41 @@ use windows::{
 };
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-const BUFFERS: i32 = 2;
+// One picture is being read, one is the newest kept, one is free for the
+// next that Windows makes. With a free place Windows never drops a picture.
+const BUFFERS: i32 = 3;
 type Size = (usize, usize);
+
+/// What the capture thread sleeps on. It wakes the moment Windows has a new
+/// picture of the window, the room asks for one, or the room is gone. The
+/// room therefore gets a picture when the program has drawn it, not at the
+/// next tick of a clock.
+#[derive(Default)]
+struct Desk {
+    arrived: bool,
+    request: Option<Request>,
+    gone: bool,
+}
+
+struct Request {
+    data: Vec<u8>,
+    reset: bool,
+    // The room waits for a new picture until then.
+    until: Instant,
+}
+
+#[derive(Default)]
+struct Bell {
+    desk: Mutex<Desk>,
+    wake: Condvar,
+}
+
+impl Bell {
+    fn ring(&self, change: impl FnOnce(&mut Desk)) {
+        change(&mut self.desk.lock().unwrap_or_else(|e| e.into_inner()));
+        self.wake.notify_all();
+    }
+}
 
 fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "The selected window is no longer available")
@@ -108,6 +141,7 @@ impl Drop for Apartment {
 struct Capture {
     item: GraphicsCaptureItem,
     closed_event: windows::Foundation::EventRegistrationToken,
+    arrived_event: windows::Foundation::EventRegistrationToken,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
@@ -116,18 +150,24 @@ struct Capture {
     interop: IDirect3DDevice,
     staging: Option<(Size, ID3D11Texture2D)>,
     stopped: Arc<AtomicBool>,
+    // The newest picture from Windows that the room has not read yet.
+    newest: Option<Direct3D11CaptureFrame>,
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
+        let _ = self.pool.RemoveFrameArrived(self.arrived_event);
         let _ = self.item.RemoveClosed(self.closed_event);
+        if let Some(frame) = self.newest.take() {
+            let _ = frame.Close();
+        }
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
 }
 
 impl Capture {
-    fn start(window: &Target, stopped: Arc<AtomicBool>) -> io::Result<Self> {
+    fn start(window: &Target, stopped: Arc<AtomicBool>, bell: Arc<Bell>) -> io::Result<Self> {
         if !GraphicsCaptureSession::IsSupported()? {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Windows Graphics Capture unavailable"));
         }
@@ -137,8 +177,10 @@ impl Capture {
         }
         let item: GraphicsCaptureItem = unsafe { factory.CreateForWindow(window.hwnd())? };
         let flag = stopped.clone();
+        let end = bell.clone();
         let closed_event = item.Closed(&TypedEventHandler::new(move |_, _| {
             flag.store(true, Ordering::Release);
+            end.ring(|_| {});
             Ok(())
         }))?;
         let size = check_size(item.Size()?)?;
@@ -164,45 +206,54 @@ impl Capture {
         let context = context.ok_or_else(closed)?;
         let interop: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)?.cast()? };
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&interop, FORMAT, BUFFERS, size)?;
+        // Windows calls this on a thread of its own for each new picture.
+        // It only wakes the capture thread, which alone touches the pool.
+        let arrived_event = pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+            bell.ring(|desk| desk.arrived = true);
+            Ok(())
+        }))?;
         let session = pool.CreateCaptureSession(&item)?;
         // Only Vitro's colored pointers belong in the stream. The visible
         // system capture indicator retains Windows' default behavior.
         // Older builds with capture support lack this optional property.
         let _ = session.SetIsCursorCaptureEnabled(false);
+        // Windows 11 24H2 and later can hold pictures back. Ask for each one
+        // that the program draws (a thousand a second is no limit in
+        // practice), so that a fast screen gives up to 120 a second. The
+        // room takes the newest at its own rate. Older builds lack this
+        // property and never hold a picture back.
+        let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000 });
         if !window.valid() || stopped.load(Ordering::Acquire) {
             return Err(closed());
         }
         session.StartCapture()?;
-        Ok(Self { item, closed_event, pool, session, size, device, context, interop, staging: None, stopped })
+        Ok(Self { item, closed_event, arrived_event, pool, session, size, device, context, interop, staging: None, stopped, newest: None })
     }
 
     fn resize(&mut self, size: SizeInt32) -> io::Result<()> {
         self.size = check_size(size)?;
         self.staging = None;
+        if let Some(old) = self.newest.take() {
+            old.Close()?;
+        }
         self.pool.Recreate(&self.interop, FORMAT, BUFFERS, self.size)?;
         Ok(())
     }
 
-    fn next(&mut self, window: &Target, out: &mut Vec<u8>, reset: bool) -> io::Result<Update> {
-        if !window.valid() || self.stopped.load(Ordering::Acquire) {
-            return Err(closed());
-        }
-        if window.client_size().is_none() {
-            return Ok(Update::Blank);
-        }
-        if reset {
-            // During the restore animation the item can still report 0x0.
-            // Flush the old pool at its known-good dimensions in that case.
-            let current = self.item.Size()?;
-            self.resize(if current.Width > 0 && current.Height > 0 { current } else { self.size })?;
-        }
-        // Pull at the room's cadence. Only the latest of the two buffered
-        // frames is useful. A successful null WinRT result means no update.
-        let mut latest: Option<Direct3D11CaptureFrame> = None;
+    // During the restore animation the item can still report 0x0. Flush the
+    // old pool at its known-good dimensions in that case.
+    fn renew(&mut self) -> io::Result<()> {
+        let current = self.item.Size()?;
+        self.resize(if current.Width > 0 && current.Height > 0 { current } else { self.size })
+    }
+
+    // Takes what Windows has queued. Only the newest picture is useful.
+    // A successful null WinRT result means that there is no more.
+    fn collect(&mut self) -> io::Result<()> {
         for _ in 0..BUFFERS {
             match self.pool.TryGetNextFrame() {
                 Ok(frame) => {
-                    if let Some(old) = latest.replace(frame) {
+                    if let Some(old) = self.newest.replace(frame) {
                         old.Close()?;
                     }
                 }
@@ -210,7 +261,22 @@ impl Capture {
                 Err(e) => return Err(e.into()),
             }
         }
-        let Some(frame) = latest else { return Ok(Update::Idle) };
+        Ok(())
+    }
+
+    // True if the room gets its answer without a new picture.
+    fn settled(&self, window: &Target) -> bool {
+        self.newest.is_some() || !window.valid() || self.stopped.load(Ordering::Acquire) || window.client_size().is_none()
+    }
+
+    fn read(&mut self, window: &Target, out: &mut Vec<u8>) -> io::Result<Update> {
+        if !window.valid() || self.stopped.load(Ordering::Acquire) {
+            return Err(closed());
+        }
+        if window.client_size().is_none() {
+            return Ok(Update::Blank);
+        }
+        let Some(frame) = self.newest.take() else { return Ok(Update::Idle) };
         let content = frame.ContentSize()?;
         if content != self.size {
             frame.Close()?;
@@ -313,7 +379,7 @@ enum Update {
 struct Source {
     window: Arc<Target>,
     stopped: Arc<AtomicBool>,
-    request: mpsc::SyncSender<(Vec<u8>, bool)>,
+    bell: Arc<Bell>,
     response: mpsc::Receiver<io::Result<(Vec<u8>, Update)>>,
     pending: Option<Instant>,
     waiting_for_pixels: Option<Instant>,
@@ -327,6 +393,7 @@ struct Source {
 impl Drop for Source {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        self.bell.ring(|desk| desk.gone = true);
     }
 }
 
@@ -371,11 +438,17 @@ impl ScreenSource for Source {
         if self.reset || self.blank || self.data.is_empty() && self.pending.is_none() {
             self.waiting_for_pixels.get_or_insert(now);
         }
+        // The capture thread answers the moment the program draws, and
+        // after `wait` if the window stays as it is.
+        let wait = wait.min(Duration::from_millis(50));
         if self.pending.is_none() {
-            self.request.try_send((std::mem::take(&mut self.data), std::mem::take(&mut self.reset))).map_err(|_| closed())?;
+            let request = Request { data: std::mem::take(&mut self.data), reset: std::mem::take(&mut self.reset), until: Instant::now() + wait };
+            self.bell.ring(|desk| desk.request = Some(request));
             self.pending = Some(Instant::now());
         }
-        let (data, update) = match self.response.recv_timeout(wait.min(Duration::from_millis(50))) {
+        // Its answer to a still window can be one tick of the system clock
+        // late. Do not give up a moment before it comes.
+        let (data, update) = match self.response.recv_timeout(wait + Duration::from_millis(30)) {
             Ok(v) => v?,
             Err(mpsc::RecvTimeoutError::Timeout) if self.pending.unwrap().elapsed() < Duration::from_secs(4) => return Ok(None),
             Err(_) => return Err(closed()),
@@ -405,6 +478,8 @@ impl ScreenSource for Source {
 // A single outstanding request bounds memory and prevents an idle room
 // from doing GPU readbacks. All WinRT and D3D objects live on one MTA
 // thread, even when callers move or drop the ScreenSource on another one.
+// Between two requests that thread keeps taking the pictures that Windows
+// makes (without reading them back), so the next request gets the newest.
 pub(crate) fn open(window: Arc<Target>) -> io::Result<Box<dyn ScreenSource>> {
     if !window.valid() {
         return Err(closed());
@@ -420,14 +495,14 @@ pub(crate) fn open(window: Arc<Target>) -> io::Result<Box<dyn ScreenSource>> {
     {
         return Err(io::Error::other(format!("Cannot initialize the capture apartment: {hr:?}")));
     }
-    let (request, rx) = mpsc::sync_channel::<(Vec<u8>, bool)>(1);
+    let bell = Arc::new(Bell::default());
     let (tx, response) = mpsc::sync_channel(1);
     let (ready, started) = mpsc::sync_channel(1);
     let stopped = Arc::new(AtomicBool::new(false));
     let source = Source {
         window: window.clone(),
         stopped: stopped.clone(),
-        request,
+        bell: bell.clone(),
         response,
         pending: None,
         waiting_for_pixels: None,
@@ -444,16 +519,62 @@ pub(crate) fn open(window: Arc<Target>) -> io::Result<Box<dyn ScreenSource>> {
                 RoInitialize(RO_INIT_MULTITHREADED)?;
             }
             let _apartment = Apartment;
-            let mut capture = Capture::start(&window, stopped.clone())?;
+            let mut capture = Capture::start(&window, stopped.clone(), bell.clone())?;
             ready.send(Ok(())).map_err(|_| closed())?;
-            while let Ok((mut data, reset)) = rx.recv() {
-                let result = capture.next(&window, &mut data, reset);
-                let failed = result.is_err();
-                if tx.try_send(result.map(|update| (data, update))).is_err() || failed {
-                    break;
+            enum Job {
+                Collect,
+                Renew,
+                Answer(Vec<u8>),
+            }
+            // An error between two requests is told to the next one.
+            let mut failure: Option<io::Error> = None;
+            bell.ring(|desk| desk.arrived = true);
+            loop {
+                let job = {
+                    let mut desk = bell.desk.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if desk.gone {
+                            return Ok(());
+                        }
+                        if failure.is_some() {
+                            match desk.request.take() {
+                                Some(request) => break Job::Answer(request.data),
+                                None => desk = bell.wake.wait(desk).unwrap_or_else(|e| e.into_inner()),
+                            }
+                            continue;
+                        }
+                        if std::mem::take(&mut desk.arrived) {
+                            break Job::Collect;
+                        }
+                        let Some(request) = desk.request.as_mut() else {
+                            desk = bell.wake.wait(desk).unwrap_or_else(|e| e.into_inner());
+                            continue;
+                        };
+                        if std::mem::take(&mut request.reset) {
+                            break Job::Renew;
+                        }
+                        let left = request.until.saturating_duration_since(Instant::now());
+                        if left.is_zero() || capture.settled(&window) {
+                            break Job::Answer(desk.request.take().unwrap().data);
+                        }
+                        desk = bell.wake.wait_timeout(desk, left).unwrap_or_else(|e| e.into_inner()).0;
+                    }
+                };
+                match job {
+                    Job::Collect => failure = capture.collect().err(),
+                    Job::Renew => failure = capture.renew().err(),
+                    Job::Answer(mut data) => {
+                        let result = match failure.take() {
+                            Some(e) => Err(e),
+                            None => capture.read(&window, &mut data),
+                        };
+                        let failed = result.is_err();
+                        if tx.try_send(result.map(|update| (data, update))).is_err() || failed {
+                            return Ok(());
+                        }
+                    }
                 }
             }
-            Ok(())
         })();
         if let Err(e) = result {
             let _ = ready.try_send(Err(e));
