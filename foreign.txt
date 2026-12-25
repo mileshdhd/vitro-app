@@ -1,0 +1,1012 @@
+Vitro.exe is linked to 28 libraries, flags for them: 0x800, 0 more come later
+Windows keeps 44 libraries ready; linked to others, which it looks for: iphlpapi.dll, bcrypt.dll, userenv.dll, opengl32.dll, dwmapi.dll, wtsapi32.dll, d3d11.dll, dxgi.dll, d3dcompiler_47.dll, uxtheme.dll
+by itself: window opened, 68 libraries in use
+
+== 250 starts among 84 foreign libraries
+start 1: no window
+    first copy 7484: ended after 0.091 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 2: no window
+    first copy 8664: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 3: no window
+    first copy 528: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 4: no window
+    first copy 2396: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 5: no window
+    first copy 7952: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 6: no window
+    first copy 7644: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 7: no window
+    first copy 8980: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 8: no window
+    first copy 9936: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 9: no window
+    first copy 1680: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 10: no window
+    first copy 6260: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 11: no window
+    first copy 6532: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 12: no window
+    first copy 3056: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 13: no window
+    first copy 6608: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 14: no window
+    first copy 8296: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 15: no window
+    first copy 8380: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 16: no window
+    first copy 1924: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 17: no window
+    first copy 8096: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 18: no window
+    first copy 8320: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 19: no window
+    first copy 4944: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 20: no window
+    first copy 3520: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 21: no window
+    first copy 3180: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 22: no window
+    first copy 8964: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 23: no window
+    first copy 1580: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 24: no window
+    first copy 8600: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 25: no window
+    first copy 7612: ended after 0.013 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 26: no window
+    first copy 4248: ended after 0.013 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 27: no window
+    first copy 4396: ended after 0.013 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 28: no window
+    first copy 1600: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 29: no window
+    first copy 2356: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 30: no window
+    first copy 6508: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 31: no window
+    first copy 5964: ended after 0.013 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 32: no window
+    first copy 2464: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 33: no window
+    first copy 9268: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 34: no window
+    first copy 3772: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 35: no window
+    first copy 6176: ended after 0.013 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 36: no window
+    first copy 2948: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 37: no window
+    first copy 9504: ended after 0.020 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 38: no window
+    first copy 9152: ended after 0.013 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 39: no window
+    first copy 5152: ended after 0.014 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 40: no window
+    first copy 4008: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 41: no window
+    first copy 3176: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 42: no window
+    first copy 7088: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 43: no window
+    first copy 7716: ended after 0.014 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 44: no window
+    first copy 4736: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 45: no window
+    first copy 9776: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 46: no window
+    first copy 9740: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 47: no window
+    first copy 1672: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 48: no window
+    first copy 904: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 49: no window
+    first copy 10208: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 50: no window
+    first copy 8196: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 51: no window
+    first copy 4372: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 52: no window
+    first copy 8324: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 53: no window
+    first copy 3612: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 54: no window
+    first copy 4788: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 55: no window
+    first copy 5380: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 56: no window
+    first copy 2260: ended after 0.024 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 57: no window
+    first copy 8112: ended after 0.020 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 58: no window
+    first copy 6740: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 59: no window
+    first copy 364: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 60: no window
+    first copy 3672: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 61: no window
+    first copy 2344: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 62: no window
+    first copy 9384: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 63: no window
+    first copy 2564: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 64: no window
+    first copy 7912: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 65: no window
+    first copy 4960: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 66: no window
+    first copy 8108: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 67: no window
+    first copy 3196: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 68: no window
+    first copy 8876: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 69: no window
+    first copy 1156: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 70: no window
+    first copy 3008: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 71: no window
+    first copy 7992: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 72: no window
+    first copy 1120: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 73: no window
+    first copy 7044: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 74: no window
+    first copy 8848: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 75: no window
+    first copy 6916: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 76: no window
+    first copy 2588: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 77: no window
+    first copy 1644: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 78: no window
+    first copy 8840: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 79: no window
+    first copy 7712: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 80: no window
+    first copy 7388: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 81: no window
+    first copy 4308: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 82: no window
+    first copy 9940: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 83: no window
+    first copy 6356: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 84: no window
+    first copy 9580: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 85: no window
+    first copy 3588: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 86: no window
+    first copy 9920: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 87: no window
+    first copy 9948: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 88: no window
+    first copy 4384: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 89: no window
+    first copy 5524: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 90: no window
+    first copy 1464: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 91: no window
+    first copy 3908: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 92: no window
+    first copy 3112: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 93: no window
+    first copy 5680: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 94: no window
+    first copy 7964: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 95: no window
+    first copy 6608: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 96: no window
+    first copy 1996: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 97: no window
+    first copy 860: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 98: no window
+    first copy 4200: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 99: no window
+    first copy 8608: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 100: no window
+    first copy 5200: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 101: no window
+    first copy 384: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 102: no window
+    first copy 4632: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 103: no window
+    first copy 8892: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 104: no window
+    first copy 2344: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 105: no window
+    first copy 9384: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 106: no window
+    first copy 2264: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 107: no window
+    first copy 3396: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 108: no window
+    first copy 4740: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 109: no window
+    first copy 8720: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 110: no window
+    first copy 1964: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 111: no window
+    first copy 8876: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 112: no window
+    first copy 960: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 113: no window
+    first copy 9524: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 114: no window
+    first copy 2596: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 115: no window
+    first copy 5212: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 116: no window
+    first copy 9628: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 117: no window
+    first copy 8220: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 118: no window
+    first copy 6292: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 119: no window
+    first copy 2872: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 120: no window
+    first copy 6368: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 121: no window
+    first copy 3464: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 122: no window
+    first copy 1372: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 123: no window
+    first copy 1928: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 124: no window
+    first copy 3020: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 125: no window
+    first copy 5688: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 126: no window
+    first copy 3136: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 127: no window
+    first copy 6176: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 128: no window
+    first copy 5884: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 129: no window
+    first copy 6980: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 130: no window
+    first copy 7796: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 131: no window
+    first copy 8656: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 132: no window
+    first copy 2968: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 133: no window
+    first copy 7988: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 134: no window
+    first copy 844: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 135: no window
+    first copy 10028: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 136: no window
+    first copy 5420: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 137: no window
+    first copy 9936: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 138: no window
+    first copy 3016: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 139: no window
+    first copy 5004: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 140: no window
+    first copy 7156: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 141: no window
+    first copy 632: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 142: no window
+    first copy 8332: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 143: no window
+    first copy 928: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 144: no window
+    first copy 1292: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 145: no window
+    first copy 7456: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 146: no window
+    first copy 5488: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 147: no window
+    first copy 8096: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 148: no window
+    first copy 10084: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 149: no window
+    first copy 7588: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 150: no window
+    first copy 376: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 151: no window
+    first copy 5052: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 152: no window
+    first copy 5168: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 153: no window
+    first copy 920: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 154: no window
+    first copy 4640: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 155: no window
+    first copy 8384: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 156: no window
+    first copy 5560: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 157: no window
+    first copy 5272: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 158: no window
+    first copy 3684: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 159: no window
+    first copy 6856: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 160: no window
+    first copy 1944: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 161: no window
+    first copy 9788: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 162: no window
+    first copy 9784: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 163: no window
+    first copy 1412: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 164: no window
+    first copy 9632: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 165: no window
+    first copy 7536: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 166: no window
+    first copy 9140: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 167: no window
+    first copy 4020: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 168: no window
+    first copy 4112: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 169: no window
+    first copy 9364: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 170: no window
+    first copy 6292: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 171: no window
+    first copy 2872: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 172: no window
+    first copy 6368: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 173: no window
+    first copy 4920: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 174: no window
+    first copy 8212: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 175: no window
+    first copy 2880: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 176: no window
+    first copy 4784: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 177: no window
+    first copy 9268: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 178: no window
+    first copy 9548: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 179: no window
+    first copy 6412: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 180: no window
+    first copy 8084: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 181: no window
+    first copy 9504: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 182: no window
+    first copy 9152: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 183: no window
+    first copy 8724: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 184: no window
+    first copy 3588: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 185: no window
+    first copy 1788: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 186: no window
+    first copy 9920: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 187: no window
+    first copy 8896: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 188: no window
+    first copy 8508: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 189: no window
+    first copy 10028: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 190: no window
+    first copy 7932: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 191: no window
+    first copy 3276: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 192: no window
+    first copy 836: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 193: no window
+    first copy 5008: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 194: no window
+    first copy 6096: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 195: no window
+    first copy 2824: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 196: no window
+    first copy 2012: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 197: no window
+    first copy 3360: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 198: no window
+    first copy 1472: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 199: no window
+    first copy 10192: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 200: no window
+    first copy 7460: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 201: no window
+    first copy 916: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 202: no window
+    first copy 9248: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 203: no window
+    first copy 8984: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 204: no window
+    first copy 980: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 205: no window
+    first copy 6884: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 206: no window
+    first copy 4428: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 207: no window
+    first copy 3672: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 208: no window
+    first copy 9916: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 209: no window
+    first copy 5620: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 210: no window
+    first copy 9852: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 211: no window
+    first copy 6492: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 212: no window
+    first copy 3096: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 213: no window
+    first copy 2284: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 214: no window
+    first copy 2008: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 215: no window
+    first copy 1000: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 216: no window
+    first copy 8108: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 217: no window
+    first copy 3708: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 218: no window
+    first copy 4740: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 219: no window
+    first copy 6488: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 220: no window
+    first copy 7824: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 221: no window
+    first copy 9784: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 222: no window
+    first copy 3008: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 223: no window
+    first copy 1436: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 224: no window
+    first copy 3968: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 225: no window
+    first copy 8996: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 226: no window
+    first copy 3632: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 227: no window
+    first copy 8220: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 228: no window
+    first copy 7708: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 229: no window
+    first copy 4628: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 230: no window
+    first copy 7720: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 231: no window
+    first copy 3448: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 232: no window
+    first copy 9664: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 233: no window
+    first copy 7312: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 234: no window
+    first copy 3148: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 235: no window
+    first copy 4784: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 236: no window
+    first copy 9268: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 237: no window
+    first copy 10236: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 238: no window
+    first copy 6992: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 239: no window
+    first copy 6104: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 240: no window
+    first copy 5308: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 241: no window
+    first copy 6504: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 242: no window
+    first copy 9468: ended after 0.012 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 243: no window
+    first copy 6584: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 244: no window
+    first copy 9748: ended after 0.011 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 245: no window
+    first copy 3676: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 246: no window
+    first copy 9012: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 247: no window
+    first copy 8508: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 248: no window
+    first copy 3244: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 249: no window
+    first copy 2288: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+start 250: no window
+    first copy 9936: ended after 0.010 s with 0xc0000139
+    no second copy was seen
+    vitro.lock: there is none
+starts without a window: 250 of 250
+foreign libraries that ran: none
+always: cryptbase.dll, glu32.dll, sspicli.dll, umpdc.dll
+
+== The same without the protection
+window not opened, foreign libraries that ran: none
+foreign libraries: PROBLEM
