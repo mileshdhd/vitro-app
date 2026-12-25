@@ -22,9 +22,15 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class Desk {
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder text, int n);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, uint flags);
@@ -32,6 +38,20 @@ public static class Desk {
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    // The window with this title that a person sees. The icon near the clock has a hidden one with
+    // the same title, so FindWindow is not enough.
+    public static IntPtr Find(string title) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            var text = new StringBuilder(64);
+            GetWindowTextW(h, text, 64);
+            RECT r;
+            if (text.ToString() != title || !IsWindowVisible(h) || !GetClientRect(h, out r) || r.Right < 300) return true;
+            found = h;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
 }
 '@
 
@@ -46,7 +66,7 @@ function Save-Screen([string] $name) {
 
 function Wait-Window([string] $title, [int] $seconds) {
     for ($i = 0; $i -lt $seconds * 4; $i++) {
-        $h = [Desk]::FindWindowW([NullString]::Value, $title)
+        $h = [Desk]::Find($title)
         if ($h -ne [IntPtr]::Zero) { return $h }
         Start-Sleep -Milliseconds 250
     }
