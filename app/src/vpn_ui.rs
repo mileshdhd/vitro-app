@@ -10,7 +10,7 @@ use egui_phosphor::regular as icon;
 use std::time::{Duration, Instant};
 use vitro_core::code::{parse_target, Target};
 
-pub fn run(lang: Lang) {
+pub fn run(lang: Lang, renderer: eframe::Renderer) {
     let icon = egui::IconData { rgba: crate::icon::render(128), width: 128, height: 128 };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -19,25 +19,35 @@ pub fn run(lang: Lang) {
             .with_icon(icon)
             .with_inner_size([600., 625.])
             .with_min_inner_size([490., 430.]),
+        renderer,
         centered: true,
         ..Default::default()
     };
-    if let Err(error) = eframe::run_native(
-        "Vitro VPN",
-        options,
-        Box::new(move |cc| {
-            let ctx = &cc.egui_ctx;
-            theme::apply_style(ctx);
-            theme::install_fonts(ctx);
-            let look = Look { pal: Pal::dark(), tex: Tex::new(ctx) };
-            theme::apply_visuals(ctx, &look.pal);
-            let wake = ctx.clone();
-            crate::vpn_window::watch(move || wake.request_repaint());
-            Ok(Box::new(Window { lang, look, form: Form::default(), network: None, confirm_delete: false, deleted: None }))
-        }),
-    ) {
-        crate::log(format!("VPN window: {error}"));
-    }
+    let open = || {
+        eframe::run_native(
+            "Vitro VPN",
+            options,
+            Box::new(move |cc| {
+                let ctx = &cc.egui_ctx;
+                theme::apply_style(ctx);
+                theme::install_fonts(ctx);
+                let look = Look { pal: Pal::dark(), tex: Tex::new(ctx) };
+                theme::apply_visuals(ctx, &look.pal);
+                let wake = ctx.clone();
+                crate::vpn_window::watch(move || wake.request_repaint());
+                Ok(Box::new(Window { lang, look, form: Form::default(), network: None, confirm_delete: false, deleted: None }))
+            }),
+        )
+    };
+    let error = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(open)) {
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "internal error".to_owned(),
+    };
+    // This process has no log, and the main window only knows that it was
+    // started. Without a word the button would seem to do nothing.
+    let text = if lang == Lang::Ru { "Не удалось показать окно Vitro VPN:" } else { "The Vitro VPN window could not be shown:" };
+    crate::platform::message("Vitro VPN", &format!("{text} {error}"));
 }
 
 struct Window {

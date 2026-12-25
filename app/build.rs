@@ -71,6 +71,8 @@ fn main() {
         // The libraries the program is linked to come from the system folder
         // only (LOAD_LIBRARY_SEARCH_SYSTEM32), never from beside Vitro.exe.
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        // The same source gives the same file: the linker leaves out the time.
+        println!("cargo:rustc-link-arg-bins=/Brepro");
         let mut tools = vec![std::path::PathBuf::from("rc.exe")];
         if let Some(root) = std::env::var_os("ProgramFiles(x86)") {
             let dir = std::path::PathBuf::from(root).join("Windows Kits/10/bin");

@@ -35,7 +35,7 @@ textarea{position:fixed;left:0;top:0;width:100vw;height:50vh;box-sizing:border-b
 const t=document.getElementById('t'),log=[];let frames=0;t.focus();
 for(const e of ['mousedown','mouseup','mousemove','dblclick','blur','focus'])addEventListener(e,x=>{log.push([e,x.detail||0,x.buttons||0,x.clientX||0,x.clientY||0,Math.round(x.timeStamp),x.getModifierState?['Shift','Control','Alt','Meta','CapsLock','NumLock','ScrollLock'].filter(k=>x.getModifierState(k)).join('+'):''].join(','));log.length>18&&log.shift()},true);
 (function draw(){frames++;requestAnimationFrame(draw)})();
-const tell=()=>{document.title=['V',document.visibilityState=='visible'?1:0,frames,Math.round(scrollY),innerHeight*devicePixelRatio,devicePixelRatio,t.selectionEnd-t.selectionStart,log.join(' '),t.value.replace(/\n/g,'¶')].join('|')};
+const tell=()=>{document.title=['V',document.visibilityState=='visible'?1:0,frames,Math.round(scrollY),innerHeight*devicePixelRatio,devicePixelRatio,t.selectionEnd-t.selectionStart,log.join(' '),t.value.replace(/\n/g,'¶'),''].join('|')};
 setInterval(tell,100);for(const e of ['input','scroll','visibilitychange','selectionchange'])document.addEventListener(e,tell,true);
 </script>"#;
 
@@ -59,7 +59,8 @@ fn state(hwnd: HWND, page: &str) -> Option<State> {
     let mut buf = [0u16; 2048];
     let n = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
     let title = String::from_utf16_lossy(&buf[..n]);
-    let title = title.rsplit_once(" - ").map_or(title.as_str(), |(page, _)| page);
+    // The browser adds its name to the title, Edge also the name of the profile.
+    let (title, _) = title.rsplit_once('|')?;
     let part: Vec<&str> = title.splitn(9, '|').collect();
     if part.len() != 9 || part[0] != page {
         return None;

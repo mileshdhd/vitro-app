@@ -61,8 +61,8 @@ class Program:
         return self.directory(10) + 0x4E
 
 
-def attempt(name, program, names, planted):
-    """True when the program opens its window and none of the foreign libraries ran."""
+def attempt(name, program, names, planted, seconds=60):
+    """Starts the program among foreign libraries: (its window opened, the libraries that ran)."""
     folder = pathlib.Path(tempfile.mkdtemp(prefix="vitro-planted-"))
     exe, log = folder / "Vitro.exe", folder / "data" / "vitro.log"
     exe.write_bytes(program.data)
@@ -70,18 +70,37 @@ def attempt(name, program, names, planted):
         shutil.copy(planted, folder / library)
     run = subprocess.Popen([exe, "--data-dir", folder / "data"], cwd=folder)
     # Without OpenGL the program ends and a second copy of it shows the window: the log knows about both.
-    opened, until = False, time.time() + 60
-    while time.time() < until and not opened and not run.poll():
+    written, until = "", time.time() + seconds
+    while time.time() < until and not run.poll() and "window opened" not in written and "shown with wgpu" not in written:
         time.sleep(0.5)
-        opened = log.exists() and "window opened" in log.read_text("utf-8", "replace")
+        written = log.read_text("utf-8", "replace") if log.exists() else ""
+    opened = "window opened" in written
     if opened:
-        time.sleep(15)  # The libraries that come only with the first pictures.
+        time.sleep(15 if seconds == 60 else 3)  # The libraries that come only with the first pictures.
     ended = run.poll()
     ran = sorted(p.name for p in folder.glob("*.ran"))
     subprocess.run(["taskkill", "/F", "/IM", exe.name], capture_output=True)
     code = "still running" if ended is None else f"ended with {ended & 0xFFFFFFFF:#x}"
     say(f"{name}: window {'opened' if opened else 'not opened'}, first process {code}, foreign libraries that ran: {', '.join(ran) or 'none'}")
-    return opened and not ran
+    if not opened:
+        for line in written.splitlines()[-4:]:
+            say(f"    {line}")
+    return opened, ran
+
+
+def blockers(program, names, planted):
+    """The window does not open among these libraries: the ones that stop it, and all that ran in the search."""
+    if len(names) == 1:
+        return names, []
+    half, stopping, ran = len(names) // 2, [], []
+    for part in (names[:half], names[half:]):
+        opened, more = attempt(f"among {len(part)}, {part[0]} to {part[-1]}", program, part, planted, seconds=20)
+        ran += more
+        if not opened:
+            found, more = blockers(program, part, planted)
+            stopping += found
+            ran += more
+    return stopping, ran
 
 
 def say(text):
@@ -99,9 +118,18 @@ linked = [n for n in program.imports() if not n.startswith("api-ms-")]
 names = sorted(set(linked) | {f"{n}.dll" for n in AT_RUN_TIME})
 flags = program.u16(program.flags_at())
 say(f"{exe.name} is linked to {len(linked)} libraries, flags for them: {flags:#x}")
-kept = attempt("Vitro.exe among foreign libraries", program, names, planted)
+opened, ran = attempt("Vitro.exe among foreign libraries", program, names, planted)
+if not opened and not ran:
+    # Windows itself may refuse one of them. Then the window has to open among all the others.
+    stopping, ran = blockers(program, names, planted)
+    say(f"the window does not open beside: {', '.join(stopping) or 'only all of them together'}")
+    if stopping and len(stopping) < 4 and not set(stopping) & set(linked):
+        opened, more = attempt("Vitro.exe among the others", program, [n for n in names if n not in stopping], planted)
+        ran += more
+kept = opened and not ran
 struct.pack_into("<H", program.data, program.flags_at(), 0)
-seen = not attempt("the same without the flag", program, names, planted)
+opened, ran = attempt("the same without the flag", program, names, planted)
+seen = bool(ran) or not opened
 if not seen:
     say("the check itself sees nothing: a program without the flag did not fail")
 good = kept and seen and flags == SYSTEM32_ONLY

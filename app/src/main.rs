@@ -291,6 +291,10 @@ fn main() {
     // OpenGL first; Direct3D 12 (Windows) or whatever else the system has as the spare.
     let renderer = args.renderer.unwrap_or(Renderer::OpenGl);
     let name = if renderer == Renderer::OpenGl { "OpenGL" } else { "wgpu" };
+    #[cfg(windows)]
+    if renderer == Renderer::Direct3d {
+        vpn_window::use_direct3d();
+    }
     log(format!("Vitro {} starting, renderer {name}", vitro_core::version()));
     let log_path = store.log_file();
     let backend = Backend::start(store, &settings, platform::Native::new(false));

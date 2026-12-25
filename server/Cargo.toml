@@ -2,7 +2,6 @@
 name = "vitro-server"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 
 [dependencies]
 vitro-core = { path = "../core" }

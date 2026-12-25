@@ -326,6 +326,16 @@ impl WindowInput {
         doubled
     }
 
+    /// Waits until the window has taken what Windows had queued for it. After a
+    /// movement a browser asks Windows to be told when the pointer leaves the
+    /// window. The real pointer is elsewhere, so the word that it left is in the
+    /// queue at once. Read after a press it means that the button is up again:
+    /// no selection with the pointer would begin. A window looks at its queue
+    /// between two messages that are sent to it.
+    fn settle(&self, to: Control) -> bool {
+        (0..3).all(|_| self.send(to, WM_NULL, 0, LPARAM(0)))
+    }
+
     /// One complete press of a key. The release is sent even if the character
     /// was refused, so that the program never keeps a key held.
     fn press(&self, to: Control, code: u16, extended: bool, character: Option<u16>) -> bool {
@@ -429,7 +439,13 @@ impl InputSink for WindowInput {
             let Some(pos) = point_param(local) else { return };
             let msg = if self.doubled(to, screen) { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN };
             let _front = if front::working() { front::other(self.window.hwnd(), self.pid).map(front::keep) } else { None };
-            if self.send(to, msg, self.held(true), pos) {
+            if _front.is_some() && self.chromium(to) {
+                // Active before the press, the window has nothing to rearrange
+                // during it. Otherwise Windows would report the place of the
+                // real pointer to the pressed page, again without a button.
+                front::bring(self.window.hwnd());
+            }
+            if self.settle(to) && self.send(to, msg, self.held(true), pos) {
                 self.pressed = Some(to);
                 self.focus = Some(to);
             }

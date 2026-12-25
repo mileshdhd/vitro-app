@@ -20,6 +20,7 @@ use windows::{
         Foundation::{HANDLE, HWND, LPARAM, WPARAM},
         UI::{
             HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
+            Input::KeyboardAndMouse::GetDoubleClickTime,
             WindowsAndMessaging::*,
         },
     },
@@ -629,6 +630,9 @@ fn single_instance_failure_allows_a_different_guest_app() {
 
     room.command(guest, Command::Close);
     drive(&room, &mut map, "closure of the alternate app", |map| replacement.gone() && map.assigned(guest).is_none());
+    // A press at the same place would still be the second one of a double
+    // click, which selects the word that was typed before.
+    sleep(Duration::from_millis(unsafe { GetDoubleClickTime() } as u64 + 50));
     edit(&room, host, "1");
     edit(&room, working, "2");
     drive(&room, &mut map, "unchanged host and first guest still editing", |_| f.text(0) == "Я1" && first.text() == "А2");

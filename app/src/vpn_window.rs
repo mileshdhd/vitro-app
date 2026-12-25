@@ -6,7 +6,10 @@ use std::os::windows::{
     fs::OpenOptionsExt,
     io::{AsRawHandle, FromRawHandle, OwnedHandle},
 };
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
 use windows::{
     core::{w, HSTRING, PWSTR},
     Win32::{
@@ -38,6 +41,15 @@ static PARENT: OnceLock<(OwnedHandle, OwnedHandle, Option<OwnedHandle>)> = OnceL
 // In the main process: the events "end" and "come to the front" of the VPN
 // window. The main window may exit while its tray process keeps running.
 static STOP: Mutex<Option<(OwnedHandle, OwnedHandle)>> = Mutex::new(None);
+// The main window is drawn with Direct3D: OpenGL does not work here, or the
+// person chose so. The VPN window then takes the same way.
+static DIRECT3D: AtomicBool = AtomicBool::new(false);
+const DIRECT3D_FLAG: &str = "--dx";
+
+/// From now on the VPN window opens with Direct3D instead of OpenGL.
+pub fn use_direct3d() {
+    DIRECT3D.store(true, Ordering::Relaxed);
+}
 
 /// Ends the VPN window that this Vitro started. Its network goes with it:
 /// the members are disconnected, the code and the password stop working and
@@ -117,7 +129,11 @@ pub fn launch(lang: Lang) -> Result<(), String> {
     // Resets itself, so the other process needs no right to change it.
     let event = unsafe { CreateEventW(None, false, false, &show_name(&token)) }.map_err(|e| e.to_string())?;
     let show = unsafe { OwnedHandle::from_raw_handle(event.0) };
-    let args = HSTRING::from(format!("--vpn-window {pid} {locale} {token}"));
+    let mut args = format!("--vpn-window {pid} {locale} {token}");
+    if DIRECT3D.load(Ordering::Relaxed) {
+        args = format!("{args} {DIRECT3D_FLAG}");
+    }
+    let args = HSTRING::from(args);
     let result = unsafe { ShellExecuteW(HWND::default(), w!("runas"), &exe, &args, &dir, SW_SHOWNORMAL) };
     if result.0 as usize > 32 {
         close_with_window();
@@ -149,7 +165,8 @@ fn open_parent(pid: u32) -> Option<OwnedHandle> {
 }
 
 pub fn run_window() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let direct3d = args.pop_if(|last| last == DIRECT3D_FLAG).is_some();
     let [flag, pid, locale, token] = args.as_slice() else { return };
     if flag != "--vpn-window" || !unsafe { IsUserAnAdmin() }.as_bool() {
         return;
@@ -179,7 +196,7 @@ pub fn run_window() {
     if exists || PARENT.set((parent, stop, show)).is_err() || parent_closed() {
         return;
     }
-    crate::vpn_ui::run(lang);
+    crate::vpn_ui::run(lang, if direct3d { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow });
 }
 
 pub fn parent_closed() -> bool {

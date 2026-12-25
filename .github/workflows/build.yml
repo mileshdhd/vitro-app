@@ -49,7 +49,6 @@ jobs:
           mkdir -p results/programs results/check
           echo "ARCHIVE=Vitro-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-Windows-x64" | tee -a "$GITHUB_ENV"
           cp target/release/vitro.exe results/programs/Vitro.exe
-          cp target/release/vitro-server.exe results/programs/
       - name: Wintun
         shell: pwsh
         run: |
@@ -63,7 +62,10 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item 'package/Как подключиться.txt' results/programs/
-          Compress-Archive results/programs/Vitro.exe, results/programs/wintun.dll, results/programs/Wintun-LICENSE.txt, 'results/programs/Как подключиться.txt' "results/check/$env:ARCHIVE.zip"
+          python ci/licenses.py results/programs/Libraries-LICENSES.txt
+          if ($LASTEXITCODE) { throw 'no licences' }
+          Compress-Archive results/programs/* "results/check/$env:ARCHIVE.zip"
+          Copy-Item target/release/vitro-server.exe results/programs/
       - name: Foreign libraries beside the program
         shell: pwsh
         run: |
