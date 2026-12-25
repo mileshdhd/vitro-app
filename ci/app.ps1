@@ -177,18 +177,22 @@ else {
     [System.Windows.Forms.SendKeys]::SendWait('Test')
     Start-Sleep 1
     Click $vpn 299 389
+    # The question whether the network may use the relay of iroh.
+    Start-Sleep 1
+    Save-Screen '3-vpn-relay'
+    Click $vpn 353 396
     $up = $false
     for ($i = 0; $i -lt 8 -and -not $up; $i++) { Start-Sleep 5; $up = Show-Adapter "after $(5 * $i + 5) s" }
     if (-not $up) { $bad.Add('no VPN network') }
     Start-Sleep 5
-    Save-Screen '3-vpn-network'
+    Save-Screen '4-vpn-network'
     # "Delete network" at the top, then the same words in the question.
     Click $vpn 518 40
     Start-Sleep 1
-    Save-Screen '4-vpn-question'
-    Click $vpn 242 391
+    Save-Screen '5-vpn-question'
+    Click $vpn 242 380
     Start-Sleep 8
-    Save-Screen '5-vpn-deleted'
+    Save-Screen '6-vpn-deleted'
     if (Show-Adapter 'network deleted') { $bad.Add('the adapter is still there') }
 }
 $alive = Get-Process -Id $owner -ErrorAction SilentlyContinue
