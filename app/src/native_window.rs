@@ -8,6 +8,7 @@ mod launch;
 use crate::theme::{self, icons};
 use crate::{
     config::Lang,
+    platform::win::misc::Lit,
     theme::{regular, semibold, Look},
     widgets::*,
 };
@@ -34,10 +35,7 @@ use windows::{
         Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, RECT, WPARAM},
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
-        System::{
-            Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED},
-            Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
-        },
+        System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
         UI::WindowsAndMessaging::*,
     },
 };
@@ -1080,7 +1078,12 @@ impl OpenAccess {
         let (on, stop, barred) = (access.on.clone(), access.stop.clone(), access.barred.clone());
         let _ = std::thread::Builder::new().name("vitro-open-access".into()).spawn(move || {
             let mut given = Given::default();
-            let mut lit = Lit(false);
+            // The work of a guest reaches the windows as messages, which
+            // Windows does not count as activity. While a guest is in the
+            // room the display therefore stays on and the computer awake:
+            // browsers stop drawing when the display goes dark, and the room
+            // ends when the computer goes to sleep.
+            let mut lit = Lit::default();
             while !stop.load(Ordering::Acquire) && !room.stopped() {
                 lit.set(room.snapshot(room.owner()).is_some_and(|s| s.people.len() > 1));
                 let barred = barred.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -1122,29 +1125,6 @@ impl OpenAccess {
 impl Drop for OpenAccess {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-    }
-}
-
-/// The work of a guest reaches the windows as messages, which Windows does
-/// not count as activity. While a guest is in the room the display of the
-/// host therefore stays on and the computer awake. Otherwise browsers stop
-/// drawing when the display goes dark, and the room ends when the computer
-/// goes to sleep. The request belongs to the thread that makes it.
-struct Lit(bool);
-
-impl Lit {
-    fn set(&mut self, on: bool) {
-        if self.0 != on {
-            self.0 = on;
-            let state = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
-            unsafe { SetThreadExecutionState(state) };
-        }
-    }
-}
-
-impl Drop for Lit {
-    fn drop(&mut self) {
-        self.set(false);
     }
 }
 

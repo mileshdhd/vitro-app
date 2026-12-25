@@ -192,9 +192,11 @@ texts! {
         "Auto-P2P stays on after a session and a restart, so the code does not change. Vitro stays in touch with the iroh service all that time.";
     code_always_on: "Включён постоянно: код не меняется.", "Always on: the code does not change.";
     code_always_make: "Сделать код постоянным", "Make this code permanent";
-    code_always_runs: "Чтобы подключаться в любое время, включите и «Запускать вместе с Windows», и «Значок рядом с часами».",
-        "To be reachable at any time, switch on both “Start with Windows” and “Icon beside the clock”.";
+    code_always_runs: "Чтобы не открывать для этого Vitro каждый раз, включите и «Запускать вместе с Windows», и «Значок рядом с часами».",
+        "So that you need not open Vitro for this every time, switch on both “Start with Windows” and “Icon beside the clock”.";
     code_always_runs_fix: "Включить оба", "Switch both on";
+    code_always_ready: "Код действует, пока компьютер включён, не спит и не заблокирован.",
+        "The code works while this computer is on, awake and not locked.";
     n_code_not_kept: "«Постоянный код» выключен: вы выбрали другой способ связи. Включить его снова можно в расширенных настройках.",
         "“Permanent code” is off: you chose another way to connect. You can switch it on again in the advanced settings.";
     computers: "Компьютеры, которые подключались", "Computers that connected";

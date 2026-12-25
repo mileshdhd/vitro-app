@@ -1,6 +1,7 @@
 //! The screen: Desktop Duplication (GDI when that is not available), the
 //! monitors and the pointer.
 use super::desktop::{self, Follow};
+use super::misc::Lit;
 use super::win_err;
 use std::io;
 use std::mem::size_of;
@@ -420,14 +421,20 @@ pub struct WinScreen {
     /// Why Desktop Duplication could not be had has been written down.
     explained: bool,
     cursor: Option<(u64, Option<CursorImage>)>,
+    /// A viewer who only watches does not count as activity. Without this
+    /// the computer would go to sleep in the middle of a session.
+    _lit: Lit,
 }
 
 /// Nothing is opened here: the thread that takes the pictures does that, so
-/// that it is the one that gets moved between desktops.
+/// that it is the one that gets moved between desktops. The same thread has
+/// to call this, because the request to stay awake is tied to it.
 pub fn open(agent: bool) -> io::Result<Box<dyn ScreenSource>> {
     let mons = list_monitors();
     let target = mons.first().map(|m| m.rect).ok_or_else(|| io::Error::other("no screen"))?;
     set_view(&target);
+    let mut lit = Lit::default();
+    lit.set(true);
     let now = Instant::now();
     Ok(Box::new(WinScreen {
         agent,
@@ -448,6 +455,7 @@ pub fn open(agent: bool) -> io::Result<Box<dyn ScreenSource>> {
         losses: 0,
         explained: false,
         cursor: None,
+        _lit: lit,
     }))
 }
 
@@ -647,6 +655,17 @@ impl ScreenSource for WinScreen {
         self.cursor = Some((shape, image.clone()));
         image
     }
+}
+
+#[test]
+fn the_computer_stays_awake_for_a_viewer() {
+    use windows::Win32::System::Power::*;
+    let on = ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED;
+    // Each call tells what this thread had asked for before it.
+    let source = open(false).expect("monitor");
+    assert_eq!(unsafe { SetThreadExecutionState(on) }, on);
+    drop(source);
+    assert_eq!(unsafe { SetThreadExecutionState(ES_CONTINUOUS) }, ES_CONTINUOUS);
 }
 
 /// Verify native Windows capture locally. Do not save pixels or open any

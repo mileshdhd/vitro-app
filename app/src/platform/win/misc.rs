@@ -11,6 +11,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::EventLog::{DeregisterEventSource, RegisterEventSourceW, ReportEventW, EVENTLOG_INFORMATION_TYPE};
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows::Win32::UI::Controls::Dialogs::*;
@@ -33,6 +34,29 @@ pub fn explorer() -> PathBuf {
     let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
     let folder = if n == 0 || n >= buf.len() { "C:\\Windows".into() } else { String::from_utf16_lossy(&buf[..n]) };
     PathBuf::from(folder).join("explorer.exe")
+}
+
+// ───────────────────────────── staying awake ─────────────────────────────
+
+/// While it is set the display stays on and the computer awake. The request
+/// belongs to the thread that makes it, so it has to end on that thread too.
+#[derive(Default)]
+pub struct Lit(bool);
+
+impl Lit {
+    pub fn set(&mut self, on: bool) {
+        if self.0 != on {
+            self.0 = on;
+            let state = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+            unsafe { SetThreadExecutionState(state) };
+        }
+    }
+}
+
+impl Drop for Lit {
+    fn drop(&mut self) {
+        self.set(false);
+    }
 }
 
 // ───────────────────────────── the clipboard ─────────────────────────────

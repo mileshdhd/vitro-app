@@ -1112,9 +1112,14 @@ impl App {
             (true, false) => self.s.p2p_always = false,
             _ => {}
         }
+        if !self.s.p2p_always {
+            return;
+        }
+        ui.add_space(8.0);
         let starts = self.s.autostart || !crate::platform::autostart_supported();
-        if self.s.p2p_always && !(starts && self.s.tray) {
-            ui.add_space(8.0);
+        if starts && self.s.tray {
+            label(ui, tr.code_always_ready, regular(12.5), l.pal.text3);
+        } else {
             label(ui, tr.code_always_runs, regular(12.5), l.pal.warn);
             ui.add_space(2.0);
             if link(ui, l, tr.code_always_runs_fix, None, l.pal.accent).clicked() {
