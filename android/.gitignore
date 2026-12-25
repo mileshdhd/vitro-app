@@ -1,0 +1,6 @@
+/out/
+/native/target/
+*.p12
+*.jks
+*.apk
+*.dpapi

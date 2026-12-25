@@ -1,0 +1,21 @@
+[package]
+name = "vitro-mobile"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vitro-core = { path = "../../core", features = ["internet"] }
+jni = "0.21.1"
+zeroize = "1.9"
+
+[profile.release]
+opt-level = 2
+strip = "symbols"
+panic = "unwind"
